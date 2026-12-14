@@ -1,5 +1,6 @@
 package com.privacyexpense.tracker.ui.screens
 
+import java.util.Locale
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,6 +51,7 @@ import com.privacyexpense.tracker.ui.theme.TextSecondary
 @Composable
 fun RecurringBillsScreen(
     bills: List<RecurringBill>,
+    paidBillTitlesThisMonth: Set<String> = emptySet(),
     onAddBill: (RecurringBill) -> Unit,
     onDeleteBill: (Long) -> Unit,
     onMarkAsPaid: (RecurringBill) -> Unit,
@@ -142,7 +144,7 @@ fun RecurringBillsScreen(
                             color = TextSecondary
                         )
                         Text(
-                            text = "₹${String.format("%.2f", totalMonthlyCommitment)}",
+                            text = "₹${String.format(Locale.US, "%.2f", totalMonthlyCommitment)}",
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                             color = TextBlack
@@ -188,8 +190,10 @@ fun RecurringBillsScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(bills) { bill ->
+                        val isPaidThisMonth = bill.title in paidBillTitlesThisMonth
                         RecurringBillItem(
                             bill = bill,
+                            isPaidThisMonth = isPaidThisMonth,
                             onMarkAsPaid = { onMarkAsPaid(bill) },
                             onDelete = { onDeleteBill(bill.id) }
                         )
@@ -214,6 +218,7 @@ fun RecurringBillsScreen(
 @Composable
 private fun RecurringBillItem(
     bill: RecurringBill,
+    isPaidThisMonth: Boolean = false,
     onMarkAsPaid: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -239,7 +244,7 @@ private fun RecurringBillItem(
                     color = TextBlack
                 )
                 Text(
-                    text = "₹${String.format("%.2f", bill.amount)} • Due on ${bill.dueDay}th every month",
+                    text = "₹${String.format(Locale.US, "%.2f", bill.amount)} • Due on ${bill.dueDay}th every month",
                     fontSize = 12.sp,
                     color = TextSecondary
                 )
@@ -252,19 +257,19 @@ private fun RecurringBillItem(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                // 1-Tap Mark as Paid
+                // 1-Tap Mark as Paid (once per bill per month)
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF059669))
-                        .clickable(onClick = onMarkAsPaid)
+                        .background(if (isPaidThisMonth) Color(0xFFE5E7EB) else Color(0xFF059669))
+                        .clickable(enabled = !isPaidThisMonth, onClick = onMarkAsPaid)
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        text = "Mark Paid",
+                        text = if (isPaidThisMonth) "Paid ✓" else "Mark Paid",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = if (isPaidThisMonth) TextSecondary else Color.White
                     )
                 }
 

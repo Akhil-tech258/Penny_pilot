@@ -13,6 +13,13 @@ enum class TransactionStatus {
     DELETED
 }
 
+enum class SourceChannel {
+    UPI_APP,
+    BANK_APP,
+    BANK_SMS,
+    OTHER
+}
+
 data class Transaction(
     val id: Long = 0,
     val amount: Double,
@@ -24,8 +31,14 @@ data class Transaction(
     val categoryName: String? = null,
     val sourceApp: String = "",
     val sourcePackage: String = "",
+    val sourceChannel: SourceChannel = SourceChannel.OTHER,
+    val referenceId: String? = null,
+    val rawNotificationText: String = "",
+    val classificationUncertain: Boolean = false,
     val transactionTime: Long = System.currentTimeMillis(),
     val detectedTime: Long = System.currentTimeMillis(),
+    val createdAt: Long = detectedTime,
+    val updatedAt: Long = detectedTime,
     val status: TransactionStatus = TransactionStatus.PENDING
 )
 

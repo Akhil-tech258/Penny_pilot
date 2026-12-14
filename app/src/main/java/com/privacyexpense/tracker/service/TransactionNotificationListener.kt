@@ -1,52 +1,104 @@
 package com.privacyexpense.tracker.service
 
 import android.app.Notification
+import android.content.Context
+import android.content.SharedPreferences
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.privacyexpense.tracker.data.db.AppDatabaseHelper
 
-class TransactionNotificationListener : NotificationListenerService() {
+object NotificationSourceAllowlist {
+    const val PREF_MONITORED_PACKAGES = "monitored_packages"
 
+    val DEFAULT_MONITORED_PACKAGES: Set<String> = linkedSetOf(
+        "com.google.android.apps.nbu.paisa.user", // Google Pay
+        "com.phonepe.app",                        // PhonePe
+        "net.one97.paytm",                        // Paytm
+        "com.dreamplug.androidapp",               // CRED
+        "in.org.npci.upiapp",                     // BHIM
+        "com.google.android.apps.messaging",      // Google Messages
+        "com.samsung.android.messaging",          // Samsung Messages
+        "com.android.mms"                         // AOSP Messages
+    )
+
+    private val legacyBankMarkers = setOf(
+        "bank", "banking", "sbi", "hdfc", "icici", "axis", "kotak",
+        "idfc", "yesbank", "bob", "pnb", "canara", "unionbank", "indusind", "federalbank", "rbl"
+    )
+
+    fun getMonitoredPackages(prefs: SharedPreferences): Set<String> {
+        val stored = prefs.getStringSet(PREF_MONITORED_PACKAGES, null)
+        return if (stored == null) DEFAULT_MONITORED_PACKAGES else stored.toSet()
+    }
+
+    fun saveMonitoredPackages(prefs: SharedPreferences, packages: Set<String>) {
+        prefs.edit().putStringSet(PREF_MONITORED_PACKAGES, packages.toSet()).apply()
+    }
+
+    fun allows(packageName: String, monitoredPackages: Set<String>): Boolean {
+        return packageName in monitoredPackages
+    }
+
+    fun allows(packageName: String): Boolean {
+        val normalized = packageName.lowercase()
+        if (normalized in DEFAULT_MONITORED_PACKAGES) return true
+        val packageSegments = normalized.split('.').toSet()
+        return packageSegments.any(legacyBankMarkers::contains)
+    }
+}
+
+class TransactionNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
+        val prefs = getSharedPreferences("expense_tracker_session", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("detection_enabled", true)) return
 
         // Skip notifications from our own app
         if (sbn.packageName == packageName) return
 
+        // Skip group summaries and ongoing notifications
+        val flags = sbn.notification.flags
+        if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if ((flags and Notification.FLAG_ONGOING_EVENT) != 0 || sbn.isOngoing) return
+
+        val monitoredPackages = NotificationSourceAllowlist.getMonitoredPackages(prefs)
+        if (!NotificationSourceAllowlist.allows(sbn.packageName, monitoredPackages)) return
+
         val extras = sbn.notification.extras ?: return
-        val title = extras.getString(Notification.EXTRA_TITLE)
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        val normalText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val text = if (!bigText.isNullOrBlank()) bigText else normalText
 
         val fullContent = "${title ?: ""} ${text ?: ""}".trim()
-        val dbHelper = AppDatabaseHelper.getInstance(applicationContext)
+        if (fullContent.isBlank()) return
 
-        // Skip if message matches any pattern user previously marked as fake
-        if (dbHelper.isFakePattern(fullContent)) {
+        val dbHelper = AppDatabaseHelper.getInstance(applicationContext)
+        val normalizedTemplate = TransactionDetectionEngine.normalizeTemplateForBlock(fullContent)
+
+        // Skip if message matches any blocked pattern or template
+        if (dbHelper.isFakePattern(fullContent) || dbHelper.isFakePattern(normalizedTemplate)) {
             return
         }
 
         val result = TransactionDetectionEngine.parseNotification(sbn.packageName, title, text)
         if (result.isTransaction && result.transaction != null) {
-            // Check if this merchant/sender was previously marked as fake
-            if (dbHelper.isFakePattern(result.transaction.merchant)) {
-                return
-            }
-
-            // Check if user already has a similar transaction logged recently
             val isPotentialDuplicate = dbHelper.hasRecentSimilarTransaction(result.transaction.amount)
+            val normalizedText = TransactionDetectionEngine.normalizeForDuplicateCheck(fullContent)
 
-            // Prevent duplicate logs across channels (UPI + Bank SMS within 180s)
-            if (!dbHelper.isDuplicateOrEnrich(result.transaction)) {
-                val newId = dbHelper.insertTransaction(result.transaction)
-                val savedTransaction = result.transaction.copy(id = newId)
+            val (wasInsertedAsNew, savedTransaction) = dbHelper.deduplicateAndSaveTransaction(
+                incoming = result.transaction,
+                normalizedText = normalizedText
+            )
 
-                // Show the interactive 1-tap categorization notification
+            if (wasInsertedAsNew) {
                 val categories = dbHelper.getCategories()
                 NotificationHelper.showInteractiveTransactionNotification(
                     applicationContext,
                     savedTransaction,
                     categories,
-                    isPotentialDuplicate = isPotentialDuplicate
+                    isPotentialDuplicate = isPotentialDuplicate,
+                    blockedTemplate = normalizedTemplate
                 )
             }
         }

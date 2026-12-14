@@ -3,7 +3,6 @@
 
     <!-- Permissions for notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".ExpenseTrackerApp"
@@ -23,21 +22,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Share Sheet receiver to capture shared receipts and payment confirmations -->
+            <!-- Share Sheet receiver to capture shared payment text -->
             <intent-filter android:label="Add to Penny Pilot">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/*" />
-            </intent-filter>
-            <intent-filter android:label="Add to Penny Pilot">
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
-            </intent-filter>
-            <intent-filter android:label="Add to Penny Pilot">
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
 
@@ -55,11 +44,17 @@
         <!-- BroadcastReceiver for 1-tap notification categorization actions -->
         <receiver
             android:name=".service.NotificationActionReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.privacyexpense.tracker.ACTION_CATEGORIZE_TRANSACTION" />
-            </intent-filter>
-        </receiver>
+            android:exported="false" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
     </application>
 

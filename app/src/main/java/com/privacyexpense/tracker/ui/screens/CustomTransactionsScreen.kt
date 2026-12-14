@@ -1,5 +1,6 @@
 package com.privacyexpense.tracker.ui.screens
 
+import java.util.Locale
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -32,16 +33,30 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import com.privacyexpense.tracker.data.security.CsvExportHelper
+import kotlinx.coroutines.launch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,12 +92,17 @@ import com.privacyexpense.tracker.ui.theme.TextSecondary
 fun CustomTransactionsScreen(
     pendingTransactions: List<Transaction>,
     savedTransactions: List<Transaction>,
+    deletedTransactions: List<Transaction> = emptyList(),
     categories: List<Category>,
+    initialAddNote: String? = null,
+    onConsumeInitialAddNote: () -> Unit = {},
     onCategorizeTransaction: (transactionId: Long, categoryId: Long, categoryName: String) -> Unit,
     onDeleteTransaction: (transactionId: Long) -> Unit,
+    onRestoreDeletedTransaction: (transactionId: Long) -> Unit = {},
     onMarkAsFake: (Transaction) -> Unit = {},
     onAlreadyCategorized: (transactionId: Long) -> Unit = {},
     onUpdateTransaction: (Transaction) -> Unit = {},
+    onSwitchTransactionType: (Long) -> Unit = {},
     onAddManualTransaction: (Transaction) -> Unit,
     onBackToHome: () -> Unit
 ) {
@@ -92,34 +112,82 @@ fun CustomTransactionsScreen(
     }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var selectedPendingTransaction by remember { mutableStateOf<Transaction?>(null) }
     var viewingTransactionDetail by remember { mutableStateOf<Transaction?>(null) }
     var isAddingManualTransaction by remember { mutableStateOf(false) }
+    var prefillAddMerchant by remember { mutableStateOf("") }
+    var showRecentlyDeletedDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialAddNote) {
+        if (!initialAddNote.isNullOrBlank()) {
+            prefillAddMerchant = initialAddNote.take(80)
+            isAddingManualTransaction = true
+            onConsumeInitialAddNote()
+        }
+    }
+
+    fun showUndoSnackbar(txId: Long, message: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val res = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short
+            )
+            if (res == SnackbarResult.ActionPerformed) {
+                onRestoreDeletedTransaction(txId)
+            }
+        }
+    }
 
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf("All") } // "All", "Debits", "Credits"
+    var selectedMonth by remember { mutableStateOf("All") }
 
-    val debitedTransactions = savedTransactions.filter { tx ->
+    val monthFormat = remember { SimpleDateFormat("MMM yyyy", Locale.US) }
+    val availableMonths = remember(savedTransactions) {
+        listOf("All") + savedTransactions
+            .map { monthFormat.format(Date(it.transactionTime)) }
+            .distinct()
+    }
+
+    val monthFilteredSaved = remember(savedTransactions, selectedMonth) {
+        if (selectedMonth == "All") savedTransactions
+        else savedTransactions.filter { monthFormat.format(Date(it.transactionTime)) == selectedMonth }
+    }
+
+    val debitedTransactions = monthFilteredSaved.filter { tx ->
         tx.type == TransactionType.DEBIT &&
                 (tx.merchant.contains(searchQuery, ignoreCase = true) ||
                         (tx.categoryName ?: "").contains(searchQuery, ignoreCase = true) ||
                         tx.amount.toString().contains(searchQuery))
     }
 
-    val creditedTransactions = savedTransactions.filter { tx ->
+    val creditedTransactions = monthFilteredSaved.filter { tx ->
         tx.type == TransactionType.CREDIT &&
                 (tx.merchant.contains(searchQuery, ignoreCase = true) ||
                         (tx.categoryName ?: "").contains(searchQuery, ignoreCase = true) ||
                         tx.amount.toString().contains(searchQuery))
     }
 
-    val totalSpent = savedTransactions
+    val totalSpent = monthFilteredSaved
         .filter { it.type == TransactionType.DEBIT }
         .sumOf { it.amount }
 
-    val totalCredited = savedTransactions
+    val totalCredited = monthFilteredSaved
         .filter { it.type == TransactionType.CREDIT }
         .sumOf { it.amount }
+
+    val categorySummary = remember(monthFilteredSaved) {
+        monthFilteredSaved
+            .filter { it.type == TransactionType.DEBIT }
+            .groupBy { it.categoryName?.ifBlank { "Others" } ?: "Others" }
+            .mapValues { (_, list) -> list.sumOf { it.amount } }
+            .entries
+            .sortedByDescending { it.value }
+    }
 
     Box(
         modifier = Modifier
@@ -174,25 +242,30 @@ fun CustomTransactionsScreen(
                             .clip(RoundedCornerShape(8.dp))
                             .border(1.dp, Color.LightGray, RoundedCornerShape(8.dp))
                             .clickable {
-                                if (savedTransactions.isEmpty()) {
+                                if (monthFilteredSaved.isEmpty()) {
                                     Toast.makeText(context, "No saved transactions to export", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    val csv = buildString {
-                                        append("ID,Amount,Type,Merchant,Category,Date,Status,Source\n")
-                                        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
-                                        for (tx in savedTransactions) {
-                                            val dateStr = sdf.format(java.util.Date(tx.transactionTime))
-                                            val merchantSafe = tx.merchant.replace("\"", "\"\"")
-                                            val catSafe = (tx.categoryName ?: "Others").replace("\"", "\"\"")
-                                            append("${tx.id},${tx.amount},${tx.type},\"$merchantSafe\",\"$catSafe\",$dateStr,${tx.status},${tx.sourceApp}\n")
+                                    try {
+                                        val csv = CsvExportHelper.buildTransactionsCsv(monthFilteredSaved)
+                                        val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                        val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                                        val csvFile = File(exportsDir, "pennypilot-transactions-$dateTag.csv")
+                                        csvFile.writeText(csv, Charsets.UTF_8)
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            csvFile
+                                        )
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/csv"
+                                            putExtra(Intent.EXTRA_SUBJECT, "Penny Pilot - Transactions ($dateTag).csv")
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Export చరిత్ర (Transactions Statement)"))
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Export failed: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
                                     }
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/csv"
-                                        putExtra(Intent.EXTRA_SUBJECT, "Penny Pilot - చరిత్ర (Transactions).csv")
-                                        putExtra(Intent.EXTRA_TEXT, csv)
-                                    }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Export చరిత్ర (Transactions Statement)"))
                                 }
                             }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -332,7 +405,11 @@ fun CustomTransactionsScreen(
                     PendingCard(
                         transaction = tx,
                         onCategorizeClick = { selectedPendingTransaction = tx },
-                        onMarkAsFakeClick = { onMarkAsFake(tx) }
+                        onSwitchTypeClick = { onSwitchTransactionType(tx.id) },
+                        onMarkAsFakeClick = {
+                            onMarkAsFake(tx)
+                            showUndoSnackbar(tx.id, "Marked as not a payment")
+                        }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                 }
@@ -370,11 +447,69 @@ fun CustomTransactionsScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Filter Chips (All, Debits, Credits)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Month Filter Chips
+            if (availableMonths.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    availableMonths.forEach { month ->
+                        FilterChip(text = month, isSelected = selectedMonth == month) {
+                            selectedMonth = month
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            // Category-wise Spending Summary
+            if (categorySummary.isNotEmpty()) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(12.dp)),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFAFAFA))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Category Spending Summary (${if (selectedMonth == "All") "All Months" else selectedMonth})",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextBlack
+                        )
+                        categorySummary.forEach { (catName, sum) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(text = catName, fontSize = 11.sp, color = TextSecondary)
+                                Text(text = "₹${formatAmount(sum)}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TextBlack)
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            // Filter Chips (All, Debits, Credits, Recently Deleted)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 FilterChip(text = "All", isSelected = activeFilter == "All") { activeFilter = "All" }
                 FilterChip(text = "Debits (${debitedTransactions.size})", isSelected = activeFilter == "Debits") { activeFilter = "Debits" }
                 FilterChip(text = "Credits (${creditedTransactions.size})", isSelected = activeFilter == "Credits") { activeFilter = "Credits" }
+                if (deletedTransactions.isNotEmpty()) {
+                    FilterChip(
+                        text = "Recently deleted (${deletedTransactions.size})",
+                        isSelected = false
+                    ) { showRecentlyDeletedDialog = true }
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -424,10 +559,12 @@ fun CustomTransactionsScreen(
                     onAlreadyCategorized = {
                         onAlreadyCategorized(tx.id)
                         selectedPendingTransaction = null
+                        showUndoSnackbar(tx.id, "Marked as duplicate")
                     },
                     onMarkAsFake = {
                         onMarkAsFake(tx)
                         selectedPendingTransaction = null
+                        showUndoSnackbar(tx.id, "Marked as not a payment")
                     },
                     onDismiss = { selectedPendingTransaction = null }
                 )
@@ -448,9 +585,14 @@ fun CustomTransactionsScreen(
                         onUpdateTransaction(updatedTx)
                         viewingTransactionDetail = null
                     },
+                    onSwitchType = {
+                        onSwitchTransactionType(tx.id)
+                        viewingTransactionDetail = null
+                    },
                     onDelete = {
                         onDeleteTransaction(tx.id)
                         viewingTransactionDetail = null
+                        showUndoSnackbar(tx.id, "Transaction deleted")
                     },
                     onDismiss = { viewingTransactionDetail = null }
                 )
@@ -465,13 +607,69 @@ fun CustomTransactionsScreen(
         ) {
             AddTransactionDialog(
                 categories = categories,
+                initialMerchant = prefillAddMerchant,
                 onAdd = { newTx ->
                     onAddManualTransaction(newTx)
+                    prefillAddMerchant = ""
                     isAddingManualTransaction = false
                 },
-                onDismiss = { isAddingManualTransaction = false }
+                onDismiss = {
+                    prefillAddMerchant = ""
+                    isAddingManualTransaction = false
+                }
             )
         }
+
+        if (showRecentlyDeletedDialog) {
+            AlertDialog(
+                onDismissRequest = { showRecentlyDeletedDialog = false },
+                title = { Text("Recently Deleted") },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (deletedTransactions.isEmpty()) {
+                            Text("No deleted transactions.", fontSize = 12.sp, color = TextSecondary)
+                        } else {
+                            deletedTransactions.forEach { dtx ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(8.dp))
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${dtx.merchant} • ₹${formatAmount(dtx.amount)}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextBlack
+                                        )
+                                        Text(text = dtx.type.name, fontSize = 10.sp, color = TextSecondary)
+                                    }
+                                    TextButton(onClick = { onRestoreDeletedTransaction(dtx.id) }) {
+                                        Text("Restore", fontWeight = FontWeight.Bold, color = Color(0xFF065F46))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showRecentlyDeletedDialog = false }) { Text("Close") }
+                }
+            )
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 12.dp)
+        )
     }
 }
 
@@ -515,8 +713,14 @@ private fun FilterChip(text: String, isSelected: Boolean, onClick: () -> Unit) {
 private fun PendingCard(
     transaction: Transaction,
     onCategorizeClick: () -> Unit,
+    onSwitchTypeClick: () -> Unit = {},
     onMarkAsFakeClick: () -> Unit = {}
 ) {
+    val isCredit = transaction.type == TransactionType.CREDIT
+    val directionColor = if (isCredit) Color(0xFF059669) else Color(0xFFDC2626)
+    val directionLabel = if (isCredit) "RECEIVED / CREDITED" else "PAID / DEBITED"
+    val amountDisplay = (if (isCredit) "+₹" else "-₹") + formatAmount(transaction.amount)
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -524,61 +728,61 @@ private fun PendingCard(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "₹${formatAmount(transaction.amount)}",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextBlack
-                )
-                Text(
-                    text = transaction.merchant,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = TextBlack.copy(alpha = 0.8f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Needs category",
-                    fontSize = 10.sp,
-                    fontStyle = FontStyle.Italic,
-                    color = Color(0xFFD97706)
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .border(1.dp, Color(0xFFFCA5A5), RoundedCornerShape(8.dp))
-                        .clickable(onClick = onMarkAsFakeClick)
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Fake?",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFDC2626)
+                        text = directionLabel,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = directionColor
                     )
+                    Text(
+                        text = amountDisplay,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = directionColor
+                    )
+                    Text(
+                        text = transaction.merchant,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextBlack.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!transaction.referenceId.isNullOrBlank()) {
+                        Text(
+                            text = "UPI Ref: ${transaction.referenceId}",
+                            fontSize = 10.sp,
+                            color = TextSecondary
+                        )
+                    }
+                    if (transaction.classificationUncertain) {
+                        Text(
+                            text = "Uncertain direction — tap Switch if needed",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFD97706)
+                        )
+                    }
                 }
-
-                Spacer(modifier = Modifier.width(8.dp))
 
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(TableBorderBlack)
                         .clickable(onClick = onCategorizeClick)
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -586,6 +790,43 @@ private fun PendingCard(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, directionColor.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        .clickable(onClick = onSwitchTypeClick)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Switch Debit/Credit",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = directionColor
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, Color(0xFFFCA5A5), RoundedCornerShape(8.dp))
+                        .clickable(onClick = onMarkAsFakeClick)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Not a payment",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFDC2626)
                     )
                 }
             }
@@ -759,10 +1000,10 @@ private fun BorderedTransactionTable(
                     ) {
                         // Amount with credit/debit indicator
                         Text(
-                            text = (if (isCredit) "+ " else "") + formatAmount(tx.amount),
+                            text = (if (isCredit) "+₹" else "-₹") + formatAmount(tx.amount),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isCredit) Color(0xFF059669) else TextBlack,
+                            color = if (isCredit) Color(0xFF059669) else Color(0xFFDC2626),
                             textAlign = TextAlign.Center,
                             modifier = Modifier
                                 .weight(0.25f)
@@ -1021,9 +1262,11 @@ private fun TransactionDetailDialog(
     transaction: Transaction,
     categories: List<Category>,
     onUpdate: (Transaction) -> Unit,
+    onSwitchType: () -> Unit = {},
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var amountText by remember { mutableStateOf(transaction.amount.toString()) }
     var merchantText by remember { mutableStateOf(transaction.merchant) }
     var selectedCat by remember { mutableStateOf<Category?>(categories.find { it.id == transaction.categoryId || it.name.equals(transaction.categoryName, ignoreCase = true) } ?: categories.firstOrNull()) }
@@ -1088,15 +1331,15 @@ private fun TransactionDetailDialog(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
-                            .border(1.5.dp, if (txType == TransactionType.DEBIT) TableBorderBlack else Color.LightGray, RoundedCornerShape(8.dp))
-                            .background(if (txType == TransactionType.DEBIT) TableBorderBlack else Color.White)
+                            .border(1.5.dp, if (txType == TransactionType.DEBIT) Color(0xFFDC2626) else Color.LightGray, RoundedCornerShape(8.dp))
+                            .background(if (txType == TransactionType.DEBIT) Color(0xFFDC2626) else Color.White)
                             .clickable { txType = TransactionType.DEBIT }
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Debited (Expense)",
-                            fontSize = 12.sp,
+                            text = "PAID / DEBITED",
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (txType == TransactionType.DEBIT) Color.White else TextBlack
                         )
@@ -1114,12 +1357,18 @@ private fun TransactionDetailDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Credited (Income)",
-                            fontSize = 12.sp,
+                            text = "RECEIVED / CREDITED",
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (txType == TransactionType.CREDIT) Color.White else TextBlack
                         )
                     }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                TextButton(onClick = onSwitchType) {
+                    Text("⚡ Quick Switch Debit/Credit", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TableBorderBlack)
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -1205,6 +1454,39 @@ private fun TransactionDetailDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
+                // UPI Reference ID & Copy Box
+                val refId = transaction.referenceId?.takeIf { it.isNotBlank() }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFF3F4F6))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "UPI Reference ID", fontSize = 10.sp, color = TextSecondary)
+                        Text(
+                            text = refId ?: "Reference ID unavailable",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (refId != null) TextBlack else TextSecondary
+                        )
+                    }
+                    if (refId != null) {
+                        TextButton(onClick = {
+                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("UPI Reference ID", refId))
+                            Toast.makeText(context, "Copied Reference ID: $refId", Toast.LENGTH_SHORT).show()
+                        }) {
+                            Text("Copy", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TableBorderBlack)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
                 // Meta Info Box (Source App, Status)
                 Box(
                     modifier = Modifier
@@ -1286,11 +1568,12 @@ private fun TransactionDetailDialog(
 @Composable
 private fun AddTransactionDialog(
     categories: List<Category>,
+    initialMerchant: String = "",
     onAdd: (Transaction) -> Unit,
     onDismiss: () -> Unit
 ) {
     var amountText by remember { mutableStateOf("") }
-    var merchantText by remember { mutableStateOf("") }
+    var merchantText by remember(initialMerchant) { mutableStateOf(initialMerchant) }
     var selectedCat by remember { mutableStateOf<Category?>(categories.firstOrNull()) }
     var txType by remember { mutableStateOf(TransactionType.DEBIT) }
 
@@ -1433,6 +1716,6 @@ private fun formatAmount(amount: Double): String {
     return if (amount % 1.0 == 0.0) {
         amount.toInt().toString()
     } else {
-        String.format("%.2f", amount)
+        String.format(Locale.US, "%.2f", amount)
     }
 }

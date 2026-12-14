@@ -14,3 +14,6 @@ build/
 output-metadata.json
 release_apks/
 termux/
+*.jks
+*.keystore
+keystore.properties

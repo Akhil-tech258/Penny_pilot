@@ -10,25 +10,74 @@ import androidx.core.app.NotificationCompat
 import com.privacyexpense.tracker.MainActivity
 import com.privacyexpense.tracker.R
 import com.privacyexpense.tracker.data.model.Category
+import com.privacyexpense.tracker.data.model.SourceChannel
 import com.privacyexpense.tracker.data.model.Transaction
 import com.privacyexpense.tracker.data.model.TransactionType
+import java.util.Locale
+
+object NotificationContentFormatter {
+    fun formatTitle(transaction: Transaction): String {
+        val amt = String.format(Locale.US, "%.2f", transaction.amount)
+        return if (transaction.type == TransactionType.CREDIT) {
+            "RECEIVED / CREDITED +₹$amt"
+        } else {
+            "PAID / DEBITED -₹$amt"
+        }
+    }
+
+    fun formatReferenceLine(referenceId: String?): String {
+        val clean = referenceId?.trim().orEmpty()
+        return if (clean.isNotEmpty()) {
+            "UPI Reference ID:\n$clean"
+        } else {
+            "Reference ID unavailable"
+        }
+    }
+
+    fun formatExpandedBody(transaction: Transaction, isPotentialDuplicate: Boolean): String {
+        val method = when (transaction.sourceChannel) {
+            SourceChannel.UPI_APP -> "UPI (${transaction.sourceApp.ifBlank { "UPI App" }})"
+            SourceChannel.BANK_SMS -> "Bank SMS"
+            SourceChannel.BANK_APP -> transaction.sourceApp.ifBlank { "Bank App" }
+            SourceChannel.OTHER -> transaction.sourceApp.ifBlank { "UPI / Bank" }
+        }
+        val partyLabel = if (transaction.type == TransactionType.CREDIT) "From" else "Merchant"
+        val dupNote = if (isPotentialDuplicate) "\nPossible duplicate alert" else ""
+        val uncertainNote = if (transaction.classificationUncertain) "\nDirection uncertain — tap to verify" else ""
+        return "$partyLabel: ${transaction.merchant}\nPayment Method: $method\n\n${formatReferenceLine(transaction.referenceId)}$dupNote$uncertainNote"
+    }
+}
 
 object NotificationHelper {
 
-    const val CHANNEL_ID = "expense_alerts_channel"
+    const val CHANNEL_ID_VIBRATE = "expense_alerts_vibrate"
+    const val CHANNEL_ID_SILENT = "expense_alerts_silent"
     const val NOTIFICATION_ID_BASE = 1000
+
+    private fun getChannelId(context: Context): String {
+        val prefs = context.getSharedPreferences("expense_tracker_session", Context.MODE_PRIVATE)
+        val vibrationEnabled = prefs.getBoolean("vibration_enabled", true)
+        return if (vibrationEnabled) CHANNEL_ID_VIBRATE else CHANNEL_ID_SILENT
+    }
 
     fun createNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val name = context.getString(R.string.notification_channel_name)
             val descriptionText = context.getString(R.string.notification_channel_desc)
             val importance = NotificationManager.IMPORTANCE_HIGH
-            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
+            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+            val vibrateChannel = NotificationChannel(CHANNEL_ID_VIBRATE, name, importance).apply {
                 description = descriptionText
                 enableVibration(true)
             }
-            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
+            val silentChannel = NotificationChannel(CHANNEL_ID_SILENT, "$name (Silent)", importance).apply {
+                description = descriptionText
+                enableVibration(false)
+                vibrationPattern = longArrayOf(0L)
+            }
+            notificationManager.createNotificationChannel(vibrateChannel)
+            notificationManager.createNotificationChannel(silentChannel)
         }
     }
 
@@ -36,7 +85,8 @@ object NotificationHelper {
         context: Context,
         transaction: Transaction,
         categories: List<Category>,
-        isPotentialDuplicate: Boolean = false
+        isPotentialDuplicate: Boolean = false,
+        blockedTemplate: String = ""
     ) {
         createNotificationChannel(context)
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -55,27 +105,30 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val typeTitle = NotificationContentFormatter.formatTitle(transaction)
         val isCredit = transaction.type == TransactionType.CREDIT
-        val typeTitle = if (isCredit) {
-            "₹${String.format("%.2f", transaction.amount)} credited"
-        } else {
-            "₹${String.format("%.2f", transaction.amount)} debited"
-        }
+        val refShort = transaction.referenceId?.takeIf { it.isNotBlank() }
         val typeSubtitle = if (isPotentialDuplicate) {
             "${transaction.merchant} • Possible duplicate alert"
         } else if (isCredit) {
-            "Received from ${transaction.merchant} • Select category:"
+            "From ${transaction.merchant} • ${refShort?.let { "Ref: $it" } ?: "Reference ID unavailable"}"
         } else {
-            "Paid to ${transaction.merchant} • What was this for?"
+            "To ${transaction.merchant} • ${refShort?.let { "Ref: $it" } ?: "Reference ID unavailable"}"
         }
+        val expandedBody = NotificationContentFormatter.formatExpandedBody(transaction, isPotentialDuplicate)
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        val channelId = getChannelId(context)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.ic_menu_agenda)
             .setContentTitle(typeTitle)
             .setContentText(typeSubtitle)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(expandedBody))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(contentPendingIntent)
             .setAutoCancel(true)
+        if (channelId == CHANNEL_ID_SILENT) {
+            builder.setVibrate(longArrayOf(0L))
+        }
 
         // 'Already Categorized' Action (Duplicate dismissal)
         val alreadyCategorizedIntent = Intent(context, NotificationActionReceiver::class.java).apply {
@@ -90,12 +143,13 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // 'Fake Transaction' Action (Remove & permanently ignore spam/promo)
+        // 'Not a payment' Action (Remove & block normalised message template)
         val fakeIntent = Intent(context, NotificationActionReceiver::class.java).apply {
             action = NotificationActionReceiver.ACTION_MARK_FAKE
             putExtra(NotificationActionReceiver.EXTRA_TRANSACTION_ID, transaction.id)
             putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(NotificationActionReceiver.EXTRA_MERCHANT, transaction.merchant)
+            putExtra(NotificationActionReceiver.EXTRA_TEMPLATE, blockedTemplate)
         }
         val fakePendingIntent = PendingIntent.getBroadcast(
             context,
@@ -129,13 +183,29 @@ object NotificationHelper {
             .addRemoteInput(remoteInput)
             .build()
 
+        val copyRefPendingIntent = if (refShort != null) {
+            val copyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_COPY_REF
+                putExtra(NotificationActionReceiver.EXTRA_REFERENCE_ID, refShort)
+                putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            PendingIntent.getBroadcast(
+                context,
+                notificationId * 10 + 99,
+                copyIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } else null
+
         if (isPotentialDuplicate) {
-            // When message arrives a second time, prioritize "Already Categorized"
-            builder.addAction(0, "🔁 Already Done", alreadyCategorizedPendingIntent)
-            builder.addAction(replyAction)
-            builder.addAction(0, "🚫 Fake", fakePendingIntent)
+            builder.addAction(0, "Duplicate", alreadyCategorizedPendingIntent)
+            if (copyRefPendingIntent != null) {
+                builder.addAction(0, "Copy Ref ID", copyRefPendingIntent)
+            } else {
+                builder.addAction(replyAction)
+            }
+            builder.addAction(0, "Not a payment", fakePendingIntent)
         } else {
-            // Standard notification: Category, Inline Note, Fake Transaction, and Already Categorized
             val topCategory = categories.firstOrNull { it.isNotificationEnabled && it.isEnabled && it.name != "Others" }
             if (topCategory != null) {
                 val actionIntent = Intent(context, NotificationActionReceiver::class.java).apply {
@@ -155,8 +225,11 @@ object NotificationHelper {
                 builder.addAction(0, topCategory.name, actionPendingIntent)
             }
             builder.addAction(replyAction)
-            builder.addAction(0, "🚫 Fake", fakePendingIntent)
-            builder.addAction(0, "Already Done?", alreadyCategorizedPendingIntent)
+            if (copyRefPendingIntent != null) {
+                builder.addAction(0, "Copy Ref ID", copyRefPendingIntent)
+            } else {
+                builder.addAction(0, "Not a payment", fakePendingIntent)
+            }
         }
 
         notificationManager.notify(notificationId, builder.build())
@@ -181,10 +254,11 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        createNotificationChannel(context)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID_SILENT)
             .setSmallIcon(android.R.drawable.checkbox_on_background)
-            .setContentTitle("✓ ₹${String.format("%.2f", amount)} saved as $categoryName")
-            .setContentText("Added to local encrypted database")
+            .setContentTitle("✓ ₹${String.format(Locale.US, "%.2f", amount)} saved as $categoryName")
+            .setContentText("Saved on this device")
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)

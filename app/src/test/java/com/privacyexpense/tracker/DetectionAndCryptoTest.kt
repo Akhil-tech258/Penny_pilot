@@ -2,6 +2,7 @@ package com.privacyexpense.tracker
 
 import com.privacyexpense.tracker.data.model.TransactionType
 import com.privacyexpense.tracker.data.security.CryptoManager
+import com.privacyexpense.tracker.service.NotificationSourceAllowlist
 import com.privacyexpense.tracker.service.TransactionDetectionEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +11,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DetectionAndCryptoTest {
+    @Test
+    fun notificationSourceAllowlistOnlyAcceptsFinancialAndSmsApps() {
+        assertTrue(NotificationSourceAllowlist.allows("com.phonepe.app"))
+        assertTrue(NotificationSourceAllowlist.allows("com.bank.mobile"))
+        assertTrue(NotificationSourceAllowlist.allows("com.google.android.apps.messaging"))
+        assertFalse(NotificationSourceAllowlist.allows("com.whatsapp"))
+        assertFalse(NotificationSourceAllowlist.allows("com.shopping.app"))
+    }
+
+    @Test
+    fun testRejectFailedAndFuturePayments() {
+        val failed = TransactionDetectionEngine.parseNotification(
+            "com.phonepe.app",
+            "PhonePe",
+            "Payment of ₹300 to Raju failed"
+        )
+        assertFalse(failed.isTransaction)
+
+        val future = TransactionDetectionEngine.parseNotification(
+            "com.phonepe.app",
+            "PhonePe",
+            "Rs 800 will be debited from your account"
+        )
+        assertFalse(future.isTransaction)
+    }
+
+    @Test
+    fun testPromoWordsDoNotOverrideClearDebit() {
+        val result = TransactionDetectionEngine.parseNotification(
+            "com.google.android.apps.messaging",
+            "HDFC Bank",
+            "Rs. 450 debited from a/c 1234 at GOLDEN BAKERY"
+        )
+        assertTrue(result.isTransaction)
+        assertEquals(450.0, result.transaction!!.amount, 0.01)
+        assertEquals(TransactionType.DEBIT, result.transaction!!.type)
+    }
 
     @Test
     fun testTransactionDetection_GooglePay() {
@@ -277,5 +315,162 @@ class DetectionAndCryptoTest {
 
         val decrypted = CryptoManager.decryptPayload(encrypted, password, salt)
         assertEquals(sensitiveData, decrypted)
+    }
+
+    @Test
+    fun testCryptoManager_RejectsWrongBackupPassword() {
+        val sensitiveData = """{"profile":{"displayName":"Akhil"}}"""
+        val salt = CryptoManager.generateSalt()
+        val encrypted = CryptoManager.encryptPayload(sensitiveData, "CorrectPassword123", salt)
+
+        assertEquals(null, CryptoManager.decryptPayload(encrypted, "WrongPassword123", salt))
+    }
+
+    @Test
+    fun testUpiReferenceNoNotDroppedByReferKeyword() {
+        val result = TransactionDetectionEngine.parseNotification(
+            "com.google.android.apps.messaging",
+            "Bank SMS",
+            "Rs 320.00 credited to A/c 1234 from AKHIL. UPI Reference No 421098451234"
+        )
+        assertTrue("UPI Reference No should not be blocked by 'refer'", result.isTransaction)
+        assertEquals(320.0, result.transaction!!.amount, 0.01)
+        assertEquals("Ref: 421098451234", result.transaction!!.description)
+    }
+
+    @Test
+    fun testNonCompletedAndAutopayMandateIgnoredButRefundDetected() {
+        val declined = TransactionDetectionEngine.parseNotification(
+            "com.phonepe.app", "PhonePe", "Payment of ₹450 to Swiggy was declined"
+        )
+        assertFalse(declined.isTransaction)
+
+        val unsuccessful = TransactionDetectionEngine.parseNotification(
+            "com.phonepe.app", "PhonePe", "Transaction of ₹450 to Zomato unsuccessful"
+        )
+        assertFalse(unsuccessful.isTransaction)
+
+        val mandate = TransactionDetectionEngine.parseNotification(
+            "com.phonepe.app", "PhonePe", "UPI Autopay Mandate created for ₹199 to Netflix"
+        )
+        assertFalse(mandate.isTransaction)
+
+        val requested = TransactionDetectionEngine.parseNotification(
+            "com.google.android.apps.nbu.paisa.user", "Google Pay", "Raju has requested ₹500 from you"
+        )
+        assertFalse(requested.isTransaction)
+
+        val requesting = TransactionDetectionEngine.parseNotification(
+            "com.google.android.apps.nbu.paisa.user", "Google Pay", "Raju is requesting ₹500"
+        )
+        assertFalse(requesting.isTransaction)
+
+        val reversal = TransactionDetectionEngine.parseNotification(
+            "com.google.android.apps.messaging",
+            "SBI Alert",
+            "Reversal of Rs 299.00 credited to your A/c *4321"
+        )
+        assertTrue("Completed reversal credit should be detected", reversal.isTransaction)
+        assertEquals(TransactionType.CREDIT, reversal.transaction!!.type)
+        assertEquals(299.0, reversal.transaction!!.amount, 0.01)
+    }
+
+    @Test
+    fun testUnpaidAndPrepaidDoNotCountAsPaid() {
+        val unpaid = TransactionDetectionEngine.parseNotification(
+            "com.google.android.apps.messaging",
+            "Alert",
+            "Your electricity bill of Rs 900 is unpaid"
+        )
+        assertFalse(unpaid.isTransaction)
+
+        val prepaid = TransactionDetectionEngine.parseNotification(
+            "com.google.android.apps.messaging",
+            "Alert",
+            "Recharge your prepaid mobile for Rs 299"
+        )
+        assertFalse(prepaid.isTransaction)
+    }
+
+    @Test
+    fun testAmountWordBoundaryAndIgnoresAvlBal() {
+        val result = TransactionDetectionEngine.parseNotification(
+            "com.google.android.apps.messaging",
+            "HDFC Bank",
+            "Avl Bal Rs 25,400.00. Rs 150.00 debited from A/c *1234 at Tea Shop"
+        )
+        assertTrue(result.isTransaction)
+        assertEquals(150.0, result.transaction!!.amount, 0.01)
+
+        val noBoundary = TransactionDetectionEngine.parseNotification(
+            "com.google.android.apps.messaging",
+            "Alert",
+            "Paid at CARS2400"
+        )
+        assertFalse(noBoundary.isTransaction)
+    }
+
+    @Test
+    fun testMonitoredAppsListDefaultsAndCustom() {
+        val defaults = NotificationSourceAllowlist.DEFAULT_MONITORED_PACKAGES
+        assertTrue(NotificationSourceAllowlist.allows("com.google.android.apps.nbu.paisa.user", defaults))
+        assertTrue(NotificationSourceAllowlist.allows("com.phonepe.app", defaults))
+        assertTrue(NotificationSourceAllowlist.allows("net.one97.paytm", defaults))
+        assertTrue(NotificationSourceAllowlist.allows("com.dreamplug.androidapp", defaults))
+        assertTrue(NotificationSourceAllowlist.allows("in.org.npci.upiapp", defaults))
+        assertTrue(NotificationSourceAllowlist.allows("com.google.android.apps.messaging", defaults))
+        assertTrue(NotificationSourceAllowlist.allows("com.samsung.android.messaging", defaults))
+        assertTrue(NotificationSourceAllowlist.allows("com.android.mms", defaults))
+        assertFalse(NotificationSourceAllowlist.allows("com.whatsapp", defaults))
+
+        val withBank = defaults + "com.snapwork.hdfc"
+        assertTrue(NotificationSourceAllowlist.allows("com.snapwork.hdfc", withBank))
+    }
+
+    @Test
+    fun testDeduplicationTwoDifferent20RupeePaymentsWithin3MinutesAreNotDuplicates() {
+        // Different reference numbers -> NOT duplicates
+        assertFalse(
+            TransactionDetectionEngine.isDuplicatePair(
+                incomingSourceApp = "PhonePe",
+                incomingDescription = "Ref: 111111111111",
+                existingSourceApp = "PhonePe",
+                existingDescription = "Ref: 222222222222"
+            )
+        )
+
+        // Same app, no refs, different normalised text -> NOT duplicates
+        assertFalse(
+            TransactionDetectionEngine.isDuplicatePair(
+                incomingSourceApp = "PhonePe",
+                incomingDescription = "",
+                existingSourceApp = "PhonePe",
+                existingDescription = "",
+                incomingNormalizedText = "phonepe paid ₹20 to tea stall",
+                recentNormalizedTexts = setOf("phonepe paid ₹20 to auto")
+            )
+        )
+
+        // Identical normalised text -> IS duplicate
+        assertTrue(
+            TransactionDetectionEngine.isDuplicatePair(
+                incomingSourceApp = "PhonePe",
+                incomingDescription = "",
+                existingSourceApp = "PhonePe",
+                existingDescription = "",
+                incomingNormalizedText = "phonepe paid ₹20 to tea stall",
+                recentNormalizedTexts = setOf("phonepe paid ₹20 to tea stall")
+            )
+        )
+
+        // Cross-channel (UPI + SMS) with matching ref -> IS duplicate
+        assertTrue(
+            TransactionDetectionEngine.isDuplicatePair(
+                incomingSourceApp = "PhonePe",
+                incomingDescription = "Ref: 123456789012",
+                existingSourceApp = "Bank SMS",
+                existingDescription = "Ref: 123456789012"
+            )
+        )
     }
 }

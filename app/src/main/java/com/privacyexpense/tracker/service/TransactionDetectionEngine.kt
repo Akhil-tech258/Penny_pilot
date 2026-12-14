@@ -1,5 +1,6 @@
 package com.privacyexpense.tracker.service
 
+import com.privacyexpense.tracker.data.model.SourceChannel
 import com.privacyexpense.tracker.data.model.Transaction
 import com.privacyexpense.tracker.data.model.TransactionStatus
 import com.privacyexpense.tracker.data.model.TransactionType
@@ -7,14 +8,31 @@ import java.util.regex.Pattern
 
 object TransactionDetectionEngine {
 
+    const val DEFAULT_DEDUP_WINDOW_MS = 300_000L // 5 minutes
+
     data class DetectionResult(
         val isTransaction: Boolean,
         val transaction: Transaction? = null
     )
 
+    data class ClassificationResult(
+        val type: TransactionType?,
+        val isUncertain: Boolean = false
+    )
+
+    data class DeduplicationDecision(
+        val isDuplicate: Boolean,
+        val reason: String,
+        val enrichedTransaction: Transaction? = null
+    )
+
     private val AMOUNT_PATTERN = Pattern.compile(
-        """(?:(?:[₹]|Rs\.?|INR)\s*([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:rupees?|rupee|rs|inr))""",
+        """(?:(?:[₹]|(?<!\w)(?:Rs\b\.?|INR\b))\s*([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*\b(?:rupees?|rupee|rs|inr)\b)""",
         Pattern.CASE_INSENSITIVE
+    )
+
+    private val BALANCE_CLAUSE_REGEX = Regex(
+        """(?i)(?:avl\.?\s*bal(?:ance)?|avbl\.?\s*bal(?:ance)?|available\s+bal(?:ance)?|clear\s+bal(?:ance)?|bal(?:ance)?\s*(?:is|:))\s*(?:[₹]|Rs\.?|INR)?\s*[\d,]+(?:\.\d{1,2})?"""
     )
 
     // Extensive keywords that identify marketing, investments, SIPs, loans, or non-transaction alerts
@@ -32,22 +50,54 @@ object TransactionDetectionEngine {
     )
 
     private val UPI_REF_PATTERN = Pattern.compile(
-        """\b(?:upi\s*ref(?:erence)?(?:\s*no)?[:\s/]*|utr[:\s/]*|ref\s*no[:\s/]*|txn\s*id[:\s/]*|ref[:\s/]*)\s*([0-9]{10,14})\b""",
+        """\b(?:upi\s*ref(?:erence)?(?:\s*(?:no|number|id))?|utr(?:\s*(?:no|number))?|rrn(?:\s*(?:no|number))?|transaction\s*ref(?:erence)?(?:\s*(?:no|number))?|ref(?:erence)?\s*(?:no|number|id)|txn\s*(?:id|ref(?:erence)?)|upi\s*id|ref)\s*[:\-/#]?\s*([A-Z0-9][A-Z0-9\s-]{8,20}[A-Z0-9])\b""",
         Pattern.CASE_INSENSITIVE
     )
 
+    private val GENERIC_MERCHANTS = setOf(
+        "", "unknown merchant", "sender", "not available", "na", "n/a", "upi", "bank", "financial app"
+    )
+
+    private val IGNORE_KEYWORD_REGEXES: List<Regex> = IGNORE_KEYWORDS.map { keyword ->
+        val escaped = Regex.escape(keyword.trim())
+        Regex("""(?<!\w)$escaped(?!\w)""", RegexOption.IGNORE_CASE)
+    }
+
+    private val NON_COMPLETED_REGEXES: List<Regex> = listOf(
+        Regex("""\b(?:failed|declined|unsuccessful|pending|scheduled)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\bwill\s+be\s+(?:debited|deducted|charged)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:has\s+requested|requesting|requested\s+you|payment\s+request|collect\s+request)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:autopay\s+mandate|upi\s+mandate|e-?mandate|mandate\s+(?:created|approved|registered|set\s*up|upcoming)|upcoming\s+autopay)\b""", RegexOption.IGNORE_CASE)
+    )
+
     private fun isPromotional(lowerContent: String): Boolean {
-        for (ignore in IGNORE_KEYWORDS) {
-            if (lowerContent.contains(ignore)) {
+        val isCompletedRefundOrReversal = Regex("""\b(?:refund|reversal|reversed)\b""").containsMatchIn(lowerContent) &&
+            Regex("""\b(?:credited|received|processed|completed)\b""").containsMatchIn(lowerContent) &&
+            !Regex("""\b(?:failed|declined|unsuccessful)\b""").containsMatchIn(lowerContent)
+
+        if (!isCompletedRefundOrReversal) {
+            if (NON_COMPLETED_REGEXES.any { it.containsMatchIn(lowerContent) }) {
                 return true
             }
         }
-        // Match standalone words to avoid substring collisions
-        if (Regex("""\b(?:otp|kyc|sip|gold)\b""").containsMatchIn(lowerContent)) {
-            return true
+
+        val hasClearDebit = Regex("""\bdebited\b""").containsMatchIn(lowerContent) ||
+                Regex("""\ba/c\b""").containsMatchIn(lowerContent) ||
+                Regex("""\baccount\b""").containsMatchIn(lowerContent)
+
+        for (ignoreRegex in IGNORE_KEYWORD_REGEXES) {
+            if (ignoreRegex.containsMatchIn(lowerContent) && !hasClearDebit) {
+                return true
+            }
         }
-        if (Regex("""\b(?:mutual\s+)?funds?\b""").containsMatchIn(lowerContent)) {
-            return true
+        if (!hasClearDebit) {
+            // Match standalone words to avoid substring collisions
+            if (Regex("""\b(?:otp|kyc|sip|gold)\b""").containsMatchIn(lowerContent)) {
+                return true
+            }
+            if (Regex("""\b(?:mutual\s+)?funds?\b""").containsMatchIn(lowerContent)) {
+                return true
+            }
         }
         return false
     }
@@ -68,10 +118,12 @@ object TransactionDetectionEngine {
         }
 
         // 2. Determine Transaction Type (Context-Aware Credit vs Debit)
-        val type = determineTransactionType(lowerContent) ?: return DetectionResult(false)
+        val classification = determineTransactionTypeWithConfidence(lowerContent)
+        val type = classification.type ?: return DetectionResult(false)
 
-        // 3. Extract Amount
-        val amountMatcher = AMOUNT_PATTERN.matcher(fullContent)
+        // 3. Extract Amount (ignore Avl Bal / Available Balance figures)
+        val amountSearchText = fullContent.replace(BALANCE_CLAUSE_REGEX, " ")
+        val amountMatcher = AMOUNT_PATTERN.matcher(amountSearchText)
         val amount: Double
         if (amountMatcher.find()) {
             val amountStr = (amountMatcher.group(1) ?: amountMatcher.group(2))?.replace(",", "") ?: ""
@@ -83,23 +135,31 @@ object TransactionDetectionEngine {
         // 4. Extract Merchant / Sender according to transaction direction
         val merchant = extractMerchant(title, text, fullContent, type)
 
-        // 5. Extract Reference / UTR number if present
-        val refMatcher = UPI_REF_PATTERN.matcher(fullContent)
-        val refNumber = if (refMatcher.find()) "Ref: ${refMatcher.group(1)}" else ""
+        // 5. Extract & normalize Reference / UTR / RRN number if present
+        val referenceId = extractNormalizedReferenceId(fullContent)
+        val refDescription = if (referenceId != null) "Ref: $referenceId" else ""
 
-        // 6. Resolve friendly source app name
+        // 6. Resolve friendly source app name and channel
         val sourceApp = resolveAppName(packageName)
+        val sourceChannel = classifySourceChannel(packageName, sourceApp)
+        val now = System.currentTimeMillis()
 
         val transaction = Transaction(
             amount = amount,
             currency = "INR",
             type = type,
             merchant = merchant,
-            description = refNumber,
+            description = refDescription,
             sourceApp = sourceApp,
             sourcePackage = packageName,
-            transactionTime = System.currentTimeMillis(),
-            detectedTime = System.currentTimeMillis(),
+            sourceChannel = sourceChannel,
+            referenceId = referenceId,
+            rawNotificationText = fullContent,
+            classificationUncertain = classification.isUncertain,
+            transactionTime = now,
+            detectedTime = now,
+            createdAt = now,
+            updatedAt = now,
             status = TransactionStatus.PENDING
         )
 
@@ -107,32 +167,41 @@ object TransactionDetectionEngine {
     }
 
     private fun determineTransactionType(lowerContent: String): TransactionType? {
+        return determineTransactionTypeWithConfidence(lowerContent).type
+    }
+
+    fun determineTransactionTypeWithConfidence(lowerContent: String): ClassificationResult {
         val text = lowerContent.replace(Regex("""\s+"""), " ")
 
         // --- STEP 1: Explicit User Account DEBITS ---
-        // If money left the user's account, it is strictly DEBIT, even if the notification contains "credited to merchant"
-        val isExplicitDebit = text.contains("debited from") ||
+        val isExplicitDebit = text.contains("debited from your") ||
+                text.contains("debited from a/c") ||
+                text.contains("debited from account") ||
+                text.contains("debited from") ||
                 text.contains("debited by") ||
                 text.contains("debited for") ||
                 text.contains("debited with") ||
                 text.contains("is debited") ||
                 text.contains("was debited") ||
                 text.contains("has been debited") ||
+                text.contains("amount deducted") ||
+                text.contains("deducted from") ||
                 Regex("""\b(?:a/c|acct|account)\s+.*?\bdebited\b""").containsMatchIn(text) ||
                 Regex("""\bdebited\b.*?\b(?:a/c|acct|account)\b""").containsMatchIn(text)
 
         if (isExplicitDebit) {
-            return TransactionType.DEBIT
+            return ClassificationResult(TransactionType.DEBIT, isUncertain = false)
         }
 
         // --- STEP 2: Explicit User Account CREDITS ---
-        // Phrases indicating user's bank account or wallet received a deposit
         val isExplicitCredit = Regex("""\b(?:a/c|acct|account)\s+.*?\bcredited\b""").containsMatchIn(text) ||
                 text.contains("credited to your a/c") ||
                 text.contains("credited to your account") ||
+                text.contains("credited into your account") ||
                 text.contains("credited with") ||
                 text.contains("is credited") ||
                 text.contains("has been credited") ||
+                text.contains("payment received into your account") ||
                 text.contains("deposited into your account") ||
                 text.contains("deposited to your account") ||
                 text.contains("deposited in your account") ||
@@ -140,57 +209,72 @@ object TransactionDetectionEngine {
                 text.contains("received in your a/c")
 
         if (isExplicitCredit) {
-            return TransactionType.CREDIT
+            return ClassificationResult(TransactionType.CREDIT, isUncertain = false)
         }
 
         // --- STEP 3: Contextual Merchant / P2P Directions ---
-        // 3a. "received by <merchant>" means user paid money and merchant received it -> DEBIT!
         if (Regex("""\breceived\s+by\b""").containsMatchIn(text)) {
-            return TransactionType.DEBIT
+            return ClassificationResult(TransactionType.DEBIT, isUncertain = false)
         }
 
-        // 3b. Income / P2P Credits
         val isP2pCredit = text.contains("sent you") ||
                 Regex("""\breceived\s+(?:[₹]|rs|inr)?\s*[\d,.]*\s+from\b""").containsMatchIn(text) ||
                 Regex("""\bpayment\s+(?:of\s+.*?\s+)?received\s+from\b""").containsMatchIn(text) ||
+                text.contains("amount received") ||
+                text.contains("money deposited") ||
                 text.contains("refund of") ||
                 text.contains("refund received") ||
+                text.contains("refund credited") ||
+                text.contains("reversal credited") ||
                 text.contains("cashback of") ||
                 text.contains("cashback credited") ||
                 text.contains("cashback received") ||
                 text.contains("cashback added") ||
                 text.contains("money added to")
 
-        if (isP2pCredit) {
-            return TransactionType.CREDIT
-        }
-
-        // 3c. Outflow / Payments / Debits
-        val isP2pOrMerchantDebit = text.contains("paid to") ||
-                text.contains("paid successfully") ||
-                text.contains("you paid") ||
-                text.contains("spent on") ||
-                text.contains("spent at") ||
-                text.contains("purchase at") ||
-                text.contains("withdrawn from") ||
-                text.contains("transferred to") ||
+        val isP2pOrMerchantDebit = Regex("""\bpaid\s+to\b""").containsMatchIn(text) ||
+                Regex("""\bpaid\s+successfully\b""").containsMatchIn(text) ||
+                Regex("""\byou\s+paid\b""").containsMatchIn(text) ||
+                Regex("""\bpurchase\s+completed\b""").containsMatchIn(text) ||
+                Regex("""\bpayment\s+made\b""").containsMatchIn(text) ||
+                Regex("""\bspent\s+on\b""").containsMatchIn(text) ||
+                Regex("""\bspent\s+at\b""").containsMatchIn(text) ||
+                Regex("""\bpurchase\s+at\b""").containsMatchIn(text) ||
+                Regex("""\bwithdrawn\s+from\b""").containsMatchIn(text) ||
+                Regex("""\btransferred\s+to\b""").containsMatchIn(text) ||
                 Regex("""\bpayment\s+(?:of\s+.*?\s+)?to\b""").containsMatchIn(text) ||
                 Regex("""\bsent\s+(?:[₹]|rs|inr)?\s*[\d,.]*\s*to\b""").containsMatchIn(text)
 
+        if (isP2pCredit && isP2pOrMerchantDebit) {
+            // Both signals present without explicit account cue -> mark uncertain
+            return ClassificationResult(TransactionType.DEBIT, isUncertain = true)
+        }
+
+        if (isP2pCredit) {
+            return ClassificationResult(TransactionType.CREDIT, isUncertain = false)
+        }
+
         if (isP2pOrMerchantDebit) {
-            return TransactionType.DEBIT
+            return ClassificationResult(TransactionType.DEBIT, isUncertain = false)
         }
 
-        // --- STEP 4: Fallback checks ---
-        if (text.contains("debited") || text.contains("paid") || text.contains("spent")) {
-            return TransactionType.DEBIT
+        // --- STEP 4: Fallback / Ambiguous checks ---
+        val hasDebited = Regex("""\b(?:debited|paid|spent)\b""").containsMatchIn(text)
+        val hasCredited = Regex("""\bcredited\b""").containsMatchIn(text)
+        if (hasDebited && hasCredited) {
+            return ClassificationResult(TransactionType.DEBIT, isUncertain = true)
+        }
+        if (hasDebited) {
+            return ClassificationResult(TransactionType.DEBIT, isUncertain = false)
+        }
+        if (hasCredited) {
+            return ClassificationResult(TransactionType.CREDIT, isUncertain = false)
+        }
+        if (Regex("""\b(?:transfer|payment|transaction)\b""").containsMatchIn(text)) {
+            return ClassificationResult(TransactionType.DEBIT, isUncertain = true)
         }
 
-        if (text.contains("credited")) {
-            return TransactionType.CREDIT
-        }
-
-        return null
+        return ClassificationResult(null, isUncertain = false)
     }
 
     private fun extractMerchant(title: String?, text: String?, fullContent: String, type: TransactionType): String {
@@ -284,6 +368,263 @@ object TransactionDetectionEngine {
         return candidate
     }
 
+    fun normalizeForDuplicateCheck(text: String): String {
+        return text.lowercase().replace(Regex("""\s+"""), " ").trim()
+    }
+
+    fun normalizeTemplateForBlock(text: String): String {
+        return text.lowercase()
+            .replace(Regex("""[₹]\s*[\d,]+(?:\.\d{1,2})?"""), "<amt>")
+            .replace(Regex("""\b(?:rs\.?|inr)\s*[\d,]+(?:\.\d{1,2})?"""), "<amt>")
+            .replace(Regex("""\d+"""), "#")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    fun extractNormalizedReferenceId(text: String): String? {
+        val m = UPI_REF_PATTERN.matcher(text)
+        while (m.find()) {
+            val raw = m.group(1) ?: continue
+            val normalized = raw.replace(Regex("""[\s-]+"""), "").uppercase()
+            // Valid UPI ref / UTR / RRN: 10..18 alphanumeric chars, must contain at least 6 digits
+            val digitCount = normalized.count { it.isDigit() }
+            if (normalized.length in 10..18 && digitCount >= 6) {
+                return normalized
+            }
+        }
+        return null
+    }
+
+    fun extractRef(desc: String): String? {
+        return extractNormalizedReferenceId(desc)
+    }
+
+    fun classifySourceChannel(packageName: String, sourceApp: String = ""): SourceChannel {
+        val pkg = packageName.lowercase()
+        val app = sourceApp.lowercase()
+        if (pkg in setOf(
+                "com.google.android.apps.nbu.paisa.user",
+                "com.phonepe.app",
+                "net.one97.paytm",
+                "com.dreamplug.androidapp",
+                "in.org.npci.upiapp"
+            ) || pkg.contains("nbu.paisa") || pkg.contains("phonepe") || pkg.contains("paytm") ||
+            pkg.contains("dreamplug") || pkg.contains("npci") || pkg.contains("bhim") ||
+            app.contains("google pay") || app.contains("phonepe") || app.contains("paytm") ||
+            app.contains("cred") || app.contains("bhim")
+        ) {
+            return SourceChannel.UPI_APP
+        }
+
+        if (pkg in setOf(
+                "com.google.android.apps.messaging",
+                "com.samsung.android.messaging",
+                "com.android.mms",
+                "com.miui.sms",
+                "com.coloros.mms",
+                "com.oneplus.mms"
+            ) || pkg.contains("messaging") || pkg.contains("sms") || pkg.endsWith(".mms") ||
+            app == "bank sms"
+        ) {
+            return SourceChannel.BANK_SMS
+        }
+
+        val bankMarkers = setOf(
+            "bank", "banking", "sbi", "hdfc", "icici", "axis", "kotak",
+            "idfc", "yesbank", "bob", "pnb", "canara", "unionbank", "indusind", "federalbank", "rbl"
+        )
+        val segments = pkg.split('.').toSet()
+        if (segments.any { it in bankMarkers } || bankMarkers.any { app.contains(it) }) {
+            return SourceChannel.BANK_APP
+        }
+
+        return SourceChannel.OTHER
+    }
+
+    fun isUpiApp(sourceApp: String): Boolean {
+        return classifySourceChannel("", sourceApp) == SourceChannel.UPI_APP
+    }
+
+    fun isSmsApp(sourceApp: String): Boolean {
+        val ch = classifySourceChannel("", sourceApp)
+        return ch == SourceChannel.BANK_SMS || ch == SourceChannel.BANK_APP
+    }
+
+    private fun isGenericMerchant(merchant: String): Boolean {
+        return merchant.trim().lowercase() in GENERIC_MERCHANTS
+    }
+
+    private fun areMerchantsCompatible(m1: String, m2: String): Boolean {
+        if (isGenericMerchant(m1) || isGenericMerchant(m2)) return true
+        val n1 = m1.trim().lowercase()
+        val n2 = m2.trim().lowercase()
+        return n1 == n2 || n1.contains(n2) || n2.contains(n1)
+    }
+
+    fun mergeEnrichedTransaction(existing: Transaction, incoming: Transaction): Transaction {
+        val bestRef = existing.referenceId?.takeIf { it.isNotBlank() }
+            ?: incoming.referenceId?.takeIf { it.isNotBlank() }
+            ?: extractNormalizedReferenceId(existing.description)
+            ?: extractNormalizedReferenceId(incoming.description)
+
+        val bestMerchant = when {
+            !isGenericMerchant(existing.merchant) && isGenericMerchant(incoming.merchant) -> existing.merchant
+            isGenericMerchant(existing.merchant) && !isGenericMerchant(incoming.merchant) -> incoming.merchant
+            incoming.merchant.length > existing.merchant.length && !isGenericMerchant(incoming.merchant) -> incoming.merchant
+            else -> existing.merchant
+        }
+
+        val combinedSources = listOf(existing.sourceApp, incoming.sourceApp)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" + ")
+
+        val combinedRaw = listOf(existing.rawNotificationText, incoming.rawNotificationText)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("\n---\n")
+
+        val bestDescription = when {
+            bestRef != null && !existing.description.contains(bestRef, ignoreCase = true) ->
+                if (existing.description.isBlank()) "Ref: $bestRef" else "${existing.description} • Ref: $bestRef"
+            existing.description.isNotBlank() -> existing.description
+            else -> incoming.description
+        }
+
+        val bestTime = minOf(existing.transactionTime, incoming.transactionTime)
+        val bestChannel = if (existing.sourceChannel == SourceChannel.UPI_APP) existing.sourceChannel else incoming.sourceChannel
+
+        return existing.copy(
+            merchant = bestMerchant,
+            description = bestDescription,
+            referenceId = bestRef,
+            sourceApp = combinedSources.ifBlank { existing.sourceApp },
+            sourceChannel = bestChannel,
+            rawNotificationText = combinedRaw,
+            classificationUncertain = existing.classificationUncertain && incoming.classificationUncertain,
+            transactionTime = bestTime,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
+    fun evaluateDuplicate(
+        existing: Transaction,
+        incoming: Transaction,
+        windowMs: Long = DEFAULT_DEDUP_WINDOW_MS,
+        incomingNormalizedText: String = "",
+        recentNormalizedTexts: Set<String> = emptySet()
+    ): DeduplicationDecision {
+        if (existing.type != incoming.type) {
+            return DeduplicationDecision(false, "Different transaction direction")
+        }
+        if (kotlin.math.abs(existing.amount - incoming.amount) >= 0.01) {
+            return DeduplicationDecision(false, "Different amount")
+        }
+
+        val existingRef = existing.referenceId?.takeIf { it.isNotBlank() }
+            ?: extractNormalizedReferenceId(existing.description)
+        val incomingRef = incoming.referenceId?.takeIf { it.isNotBlank() }
+            ?: extractNormalizedReferenceId(incoming.description)
+
+        // Rule: Conflicting explicit UPI reference IDs NEVER merge
+        if (existingRef != null && incomingRef != null && existingRef != incomingRef) {
+            return DeduplicationDecision(false, "Conflicting explicit reference IDs")
+        }
+
+        // Primary deduplication: Matching explicit UPI reference ID
+        if (existingRef != null && incomingRef != null && existingRef == incomingRef) {
+            return DeduplicationDecision(
+                isDuplicate = true,
+                reason = "Matching UPI reference ID",
+                enrichedTransaction = mergeEnrichedTransaction(existing, incoming)
+            )
+        }
+
+        // Exact identical normalised notification text within window
+        val timeDiff = kotlin.math.abs(incoming.detectedTime - existing.detectedTime)
+        if (timeDiff <= windowMs && incomingNormalizedText.isNotBlank() && incomingNormalizedText in recentNormalizedTexts) {
+            return DeduplicationDecision(
+                isDuplicate = true,
+                reason = "Identical normalised notification text",
+                enrichedTransaction = mergeEnrichedTransaction(existing, incoming)
+            )
+        }
+
+        // Secondary deduplication: conservative cross-channel matching within window
+        if (timeDiff > windowMs) {
+            return DeduplicationDecision(false, "Outside deduplication window")
+        }
+
+        val existingChannel = if (existing.sourceChannel != SourceChannel.OTHER) {
+            existing.sourceChannel
+        } else {
+            classifySourceChannel(existing.sourcePackage, existing.sourceApp)
+        }
+        val incomingChannel = if (incoming.sourceChannel != SourceChannel.OTHER) {
+            incoming.sourceChannel
+        } else {
+            classifySourceChannel(incoming.sourcePackage, incoming.sourceApp)
+        }
+
+        val isCrossChannel = (existingChannel == SourceChannel.UPI_APP &&
+            (incomingChannel == SourceChannel.BANK_SMS || incomingChannel == SourceChannel.BANK_APP)) ||
+            (incomingChannel == SourceChannel.UPI_APP &&
+                (existingChannel == SourceChannel.BANK_SMS || existingChannel == SourceChannel.BANK_APP))
+
+        if (!isCrossChannel) {
+            return DeduplicationDecision(false, "Same channel without matching reference ID")
+        }
+
+        if (!areMerchantsCompatible(existing.merchant, incoming.merchant)) {
+            return DeduplicationDecision(false, "Incompatible merchants across channels")
+        }
+
+        return DeduplicationDecision(
+            isDuplicate = true,
+            reason = "Cross-channel secondary match",
+            enrichedTransaction = mergeEnrichedTransaction(existing, incoming)
+        )
+    }
+
+    /**
+     * Pure-Kotlin deduplication check between an incoming transaction and an existing recent transaction
+     * with the same type and amount within the dedup window.
+     */
+    fun isDuplicatePair(
+        incomingSourceApp: String,
+        incomingDescription: String,
+        existingSourceApp: String,
+        existingDescription: String,
+        incomingNormalizedText: String = "",
+        recentNormalizedTexts: Set<String> = emptySet()
+    ): Boolean {
+        val now = System.currentTimeMillis()
+        val existing = Transaction(
+            amount = 1.0,
+            merchant = "Merchant",
+            description = existingDescription,
+            sourceApp = existingSourceApp,
+            sourceChannel = classifySourceChannel("", existingSourceApp),
+            referenceId = extractNormalizedReferenceId(existingDescription),
+            detectedTime = now
+        )
+        val incoming = Transaction(
+            amount = 1.0,
+            merchant = "Merchant",
+            description = incomingDescription,
+            sourceApp = incomingSourceApp,
+            sourceChannel = classifySourceChannel("", incomingSourceApp),
+            referenceId = extractNormalizedReferenceId(incomingDescription),
+            detectedTime = now
+        )
+        return evaluateDuplicate(
+            existing = existing,
+            incoming = incoming,
+            incomingNormalizedText = incomingNormalizedText,
+            recentNormalizedTexts = recentNormalizedTexts
+        ).isDuplicate
+    }
+
     private fun resolveAppName(packageName: String): String {
         return when {
             packageName.contains("nbu.paisa") -> "Google Pay"
@@ -291,7 +632,8 @@ object TransactionDetectionEngine {
             packageName.contains("paytm") -> "Paytm"
             packageName.contains("dreamplug") -> "CRED"
             packageName.contains("npci") -> "BHIM"
-            packageName.contains("messaging") || packageName.contains("sms") -> "Bank SMS"
+            packageName.contains("messaging") || packageName.contains("sms") || packageName.endsWith(".mms") -> "Bank SMS"
+            classifySourceChannel(packageName) == SourceChannel.BANK_APP -> "Bank App"
             else -> "Financial App"
         }
     }

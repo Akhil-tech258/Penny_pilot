@@ -21,11 +21,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,8 +62,17 @@ import com.privacyexpense.tracker.ui.theme.TextSecondary
 fun WelcomeScreen(
     onCreateProfileClick: () -> Unit,
     onLoginClick: () -> Unit,
-    onRestoreBackupClick: () -> Unit
+    onRestoreBackupClick: (String) -> Unit,
+    hasExistingProfile: Boolean = false,
+    onVerifyExistingProfilePassword: ((String) -> Boolean)? = null,
+    isBusy: Boolean = false,
+    statusMessage: String? = null,
+    statusIsError: Boolean = false
 ) {
+    var showRestorePasswordDialog by remember { mutableStateOf(false) }
+    var restorePassword by remember { mutableStateOf("") }
+    var existingProfilePassword by remember { mutableStateOf("") }
+    var restoreDialogError by remember { mutableStateOf<String?>(null) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -183,14 +195,39 @@ fun WelcomeScreen(
                         .clip(RoundedCornerShape(14.dp))
                         .border(1.dp, Color.LightGray, RoundedCornerShape(14.dp))
                         .background(Color.White)
-                        .clickable(onClick = onRestoreBackupClick),
+                        .clickable(enabled = !isBusy) {
+                            restorePassword = ""
+                            existingProfilePassword = ""
+                            restoreDialogError = null
+                            showRestorePasswordDialog = true
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "Restore Backup",
-                        fontSize = 14.sp,
-                        color = TextSecondary
-                    )
+                    if (isBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = TextBlack)
+                    } else {
+                        Text(
+                            text = "Restore Backup",
+                            fontSize = 14.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+
+                statusMessage?.let { msg ->
+                    val bgColor = if (statusIsError) Color(0xFFFEF2F2) else Color(0xFFECFDF5)
+                    val borderColor = if (statusIsError) Color(0xFFFCA5A5) else Color(0xFFA7F3D0)
+                    val textColor = if (statusIsError) Color(0xFF991B1B) else Color(0xFF065F46)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(bgColor)
+                            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                            .padding(12.dp)
+                    ) {
+                        Text(text = msg, fontSize = 12.sp, color = textColor, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
 
@@ -202,16 +239,73 @@ fun WelcomeScreen(
             )
         }
     }
+
+    if (showRestorePasswordDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestorePasswordDialog = false },
+            title = { Text("Restore Backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (hasExistingProfile) {
+                        Text(
+                            text = "An existing profile is on this device. Enter your current profile password to authorize replacing data.",
+                            fontSize = 12.sp,
+                            color = Color(0xFFB45309)
+                        )
+                        OutlinedTextField(
+                            value = existingProfilePassword,
+                            onValueChange = { existingProfilePassword = it; restoreDialogError = null },
+                            label = { Text("Current profile password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation()
+                        )
+                    }
+                    Text(
+                        text = "Enter the backup password (leave blank only for legacy v1 backups).",
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = restorePassword,
+                        onValueChange = { restorePassword = it; restoreDialogError = null },
+                        label = { Text("Backup password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                    restoreDialogError?.let { err ->
+                        Text(text = err, fontSize = 12.sp, color = Color.Red)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (hasExistingProfile) {
+                        val verified = onVerifyExistingProfilePassword?.invoke(existingProfilePassword) ?: false
+                        if (!verified) {
+                            restoreDialogError = "Incorrect current profile password."
+                            return@TextButton
+                        }
+                    }
+                    showRestorePasswordDialog = false
+                    onRestoreBackupClick(restorePassword)
+                }) { Text("Select File") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestorePasswordDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @Composable
 fun CreateProfileScreen(
+    initialName: String = "",
     onCreateProfile: (name: String, password: String) -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
 
-    var name by remember { mutableStateOf("") }
+    var name by remember(initialName) { mutableStateOf(initialName) }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -346,7 +440,7 @@ fun CreateProfileScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Your data will be stored locally and encrypted.",
+                text = "Your data is saved locally on this device.",
                 fontSize = 11.sp,
                 fontStyle = FontStyle.Italic,
                 color = TextSecondary,
@@ -368,6 +462,8 @@ fun LoginScreen(
 
     var password by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showResetConfirmDialog by remember { mutableStateOf(false) }
+    var resetConfirmText by remember { mutableStateOf("") }
 
     Box(
         modifier = Modifier
@@ -497,7 +593,10 @@ fun LoginScreen(
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .border(1.dp, Color.LightGray.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
-                    .clickable(onClick = onResetProfileClick),
+                    .clickable {
+                        resetConfirmText = ""
+                        showResetConfirmDialog = true
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -510,5 +609,41 @@ fun LoginScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showResetConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirmDialog = false },
+            title = { Text("Reset Profile & Wipe Data?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "This will permanently delete your profile, all transactions, categories, recurring bills, blocked patterns, preferences, and safety snapshots.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF991B1B)
+                    )
+                    OutlinedTextField(
+                        value = resetConfirmText,
+                        onValueChange = { resetConfirmText = it },
+                        label = { Text("Type DELETE to confirm") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = resetConfirmText == "DELETE",
+                    onClick = {
+                        showResetConfirmDialog = false
+                        onResetProfileClick()
+                    }
+                ) {
+                    Text("Wipe Everything", color = if (resetConfirmText == "DELETE") Color.Red else Color.Gray, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirmDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }

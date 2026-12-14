@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
@@ -41,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.privacyexpense.tracker.data.model.Category
@@ -53,13 +55,23 @@ import com.privacyexpense.tracker.ui.theme.TextSecondary
 @Composable
 fun BackupScreen(
     onBack: () -> Unit,
-    onCreateBackupClick: () -> Unit,
-    onRestoreBackupClick: () -> Unit,
+    onCreateBackupClick: (String) -> Unit,
+    onRestoreBackupClick: (String) -> Unit,
     onClearAllDataClick: () -> Unit = {},
-    statusMessage: String? = null
+    onUndoLastRestoreClick: () -> Unit = {},
+    hasSafetySnapshot: Boolean = false,
+    lastBackupDateText: String = "Never",
+    isBusy: Boolean = false,
+    statusMessage: String? = null,
+    statusIsError: Boolean = false
 ) {
-    BackHandler { onBack() }
+    BackHandler(enabled = !isBusy) { onBack() }
     var showClearDialog by remember { mutableStateOf(false) }
+    var showCreatePasswordDialog by remember { mutableStateOf(false) }
+    var showRestorePasswordDialog by remember { mutableStateOf(false) }
+    var backupPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var dialogError by remember { mutableStateOf<String?>(null) }
 
     Box(
         modifier = Modifier
@@ -98,14 +110,41 @@ fun BackupScreen(
                 color = TextSecondary
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = "Last backup: $lastBackupDateText",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextSecondary
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            if (isBusy) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = TextBlack)
+                    Text(text = "Processing encrypted backup...", fontSize = 13.sp, color = TextBlack)
+                }
+            }
 
             // Create Backup Tile
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.5.dp, TableBorderBlack, RoundedCornerShape(14.dp))
-                    .clickable { onCreateBackupClick() },
+                    .clickable(enabled = !isBusy) {
+                        backupPassword = ""
+                        confirmPassword = ""
+                        dialogError = null
+                        showCreatePasswordDialog = true
+                    },
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = AvatarPeach.copy(alpha = 0.25f))
             ) {
@@ -117,7 +156,7 @@ fun BackupScreen(
                     Spacer(modifier = Modifier.width(16.dp))
                     Column {
                         Text(text = "Create Encrypted Backup", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextBlack)
-                        Text(text = "Export AES-256 encrypted JSON to phone storage", fontSize = 12.sp, color = TextSecondary)
+                        Text(text = "Export AES-256-GCM .ppbackup file to storage", fontSize = 12.sp, color = TextSecondary)
                     }
                 }
             }
@@ -129,7 +168,11 @@ fun BackupScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, Color.LightGray.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
-                    .clickable { onRestoreBackupClick() },
+                    .clickable(enabled = !isBusy) {
+                        backupPassword = ""
+                        dialogError = null
+                        showRestorePasswordDialog = true
+                    },
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White)
             ) {
@@ -141,7 +184,31 @@ fun BackupScreen(
                     Spacer(modifier = Modifier.width(16.dp))
                     Column {
                         Text(text = "Restore from Backup File", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextBlack)
-                        Text(text = "Select a previously saved backup file to restore", fontSize = 12.sp, color = TextSecondary)
+                        Text(text = "Select a previously saved .ppbackup or v1 file", fontSize = 12.sp, color = TextSecondary)
+                    }
+                }
+            }
+
+            if (hasSafetySnapshot) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, AccentGold, RoundedCornerShape(14.dp))
+                        .clickable(enabled = !isBusy) { onUndoLastRestoreClick() },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = AccentGold.copy(alpha = 0.12f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = "↩️", fontSize = 24.sp)
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column {
+                            Text(text = "Undo last restore", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextBlack)
+                            Text(text = "Revert to the safety snapshot taken before the last restore", fontSize = 11.sp, color = TextSecondary)
+                        }
                     }
                 }
             }
@@ -197,15 +264,18 @@ fun BackupScreen(
 
             statusMessage?.let { msg ->
                 Spacer(modifier = Modifier.height(16.dp))
+                val bgColor = if (statusIsError) Color(0xFFFEF2F2) else Color(0xFFECFDF5)
+                val borderColor = if (statusIsError) Color(0xFFFCA5A5) else Color(0xFFA7F3D0)
+                val textColor = if (statusIsError) Color(0xFF991B1B) else Color(0xFF065F46)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFECFDF5))
-                        .border(1.dp, Color(0xFFA7F3D0), RoundedCornerShape(10.dp))
+                        .background(bgColor)
+                        .border(1.dp, borderColor, RoundedCornerShape(10.dp))
                         .padding(14.dp)
                 ) {
-                    Text(text = msg, fontSize = 12.sp, color = Color(0xFF065F46), fontWeight = FontWeight.SemiBold)
+                    Text(text = msg, fontSize = 12.sp, color = textColor, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -227,13 +297,24 @@ fun BackupScreen(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("Clear All Transactions?") },
-            text = { Text("Are you sure you want to delete all recorded transactions from the local database? This cannot be undone.") },
+            text = { Text("Are you sure you want to delete all recorded transactions from the local database? We recommend creating a backup first.") },
             confirmButton = {
-                TextButton(onClick = {
-                    onClearAllDataClick()
-                    showClearDialog = false
-                }) {
-                    Text("Clear All", color = Color.Red, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        showClearDialog = false
+                        backupPassword = ""
+                        confirmPassword = ""
+                        dialogError = null
+                        showCreatePasswordDialog = true
+                    }) {
+                        Text("Backup First", color = TextBlack, fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(onClick = {
+                        onClearAllDataClick()
+                        showClearDialog = false
+                    }) {
+                        Text("Clear All", color = Color.Red, fontWeight = FontWeight.Bold)
+                    }
                 }
             },
             dismissButton = {
@@ -243,25 +324,120 @@ fun BackupScreen(
             }
         )
     }
+
+    if (showCreatePasswordDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreatePasswordDialog = false },
+            title = { Text("Protect Backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Warning: A forgotten backup password cannot be recovered.",
+                        fontSize = 12.sp,
+                        color = Color(0xFFB45309),
+                        fontWeight = FontWeight.Medium
+                    )
+                    OutlinedTextField(
+                        value = backupPassword,
+                        onValueChange = { backupPassword = it; dialogError = null },
+                        label = { Text("Backup password (min 8 chars)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it; dialogError = null },
+                        label = { Text("Confirm backup password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                    dialogError?.let { err ->
+                        Text(text = err, fontSize = 12.sp, color = Color.Red)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    when {
+                        backupPassword.length < 8 -> dialogError = "Password must be at least 8 characters."
+                        backupPassword != confirmPassword -> dialogError = "Passwords do not match."
+                        else -> {
+                            showCreatePasswordDialog = false
+                            onCreateBackupClick(backupPassword)
+                        }
+                    }
+                }) { Text("Encrypt & Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreatePasswordDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showRestorePasswordDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestorePasswordDialog = false },
+            title = { Text("Restore Backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter the backup password (leave blank only for legacy v1 backups).",
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = backupPassword,
+                        onValueChange = { backupPassword = it },
+                        label = { Text("Backup password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRestorePasswordDialog = false
+                    onRestoreBackupClick(backupPassword)
+                }) { Text("Select File") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestorePasswordDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @Composable
 fun SettingsScreen(
     categories: List<Category>,
+    monitoredPackages: List<String> = emptyList(),
+    blockedPatterns: List<String> = emptyList(),
+    detectionEnabledInitial: Boolean,
+    vibrationEnabledInitial: Boolean,
+    appLockEnabledInitial: Boolean,
     onAddCategory: (name: String, icon: String) -> Unit,
     onDeleteCategory: (Long) -> Unit,
     onToggleCategoryNotification: (Long, Boolean) -> Unit,
+    onAddMonitoredPackage: (String) -> Unit = {},
+    onRemoveMonitoredPackage: (String) -> Unit = {},
+    onRemoveBlockedPattern: (String) -> Unit = {},
     onOpenNotificationSettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onDetectionEnabledChange: (Boolean) -> Unit,
+    onVibrationEnabledChange: (Boolean) -> Unit,
+    onAppLockEnabledChange: (Boolean) -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
 
-    var detectionEnabled by remember { mutableStateOf(true) }
-    var appLockEnabled by remember { mutableStateOf(true) }
-    var vibrationEnabled by remember { mutableStateOf(true) }
+    var detectionEnabled by remember(detectionEnabledInitial) { mutableStateOf(detectionEnabledInitial) }
+    var appLockEnabled by remember(appLockEnabledInitial) { mutableStateOf(appLockEnabledInitial) }
+    var vibrationEnabled by remember(vibrationEnabledInitial) { mutableStateOf(vibrationEnabledInitial) }
 
     var showAddCategoryDialog by remember { mutableStateOf(false) }
+    var showMonitoredAppsDialog by remember { mutableStateOf(false) }
+    var showBlockedPatternsDialog by remember { mutableStateOf(false) }
+    var newPackageInput by remember { mutableStateOf("") }
     var newCatName by remember { mutableStateOf("") }
     var newCatIcon by remember { mutableStateOf("🏷️") }
 
@@ -444,7 +620,10 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = detectionEnabled,
-                        onCheckedChange = { detectionEnabled = it },
+                        onCheckedChange = {
+                            detectionEnabled = it
+                            onDetectionEnabledChange(it)
+                        },
                         colors = SwitchDefaults.colors(checkedThumbColor = TableBorderBlack, checkedTrackColor = AvatarPeach)
                     )
                 }
@@ -463,7 +642,10 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = vibrationEnabled,
-                        onCheckedChange = { vibrationEnabled = it },
+                        onCheckedChange = {
+                            vibrationEnabled = it
+                            onVibrationEnabledChange(it)
+                        },
                         colors = SwitchDefaults.colors(checkedThumbColor = TableBorderBlack, checkedTrackColor = AvatarPeach)
                     )
                 }
@@ -482,9 +664,55 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = appLockEnabled,
-                        onCheckedChange = { appLockEnabled = it },
+                        onCheckedChange = {
+                            appLockEnabled = it
+                            onAppLockEnabledChange(it)
+                        },
                         colors = SwitchDefaults.colors(checkedThumbColor = TableBorderBlack, checkedTrackColor = AvatarPeach)
                     )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color.LightGray.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                        .clickable {
+                            newPackageInput = ""
+                            showMonitoredAppsDialog = true
+                        }
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Monitored Apps", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextBlack)
+                        Text(
+                            text = "${monitoredPackages.size} apps monitored (UPI, SMS & bank apps)",
+                            fontSize = 11.sp,
+                            color = TextSecondary
+                        )
+                    }
+                    Text(text = "Manage →", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TableBorderBlack)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color.LightGray.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                        .clickable { showBlockedPatternsDialog = true }
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Blocked Patterns", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextBlack)
+                        Text(
+                            text = "${blockedPatterns.size} blocked notification templates",
+                            fontSize = 11.sp,
+                            color = TextSecondary
+                        )
+                    }
+                    Text(text = "View →", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TableBorderBlack)
                 }
             }
 
@@ -543,6 +771,141 @@ fun SettingsScreen(
                 TextButton(onClick = { showAddCategoryDialog = false }) {
                     Text("Cancel", color = TextSecondary)
                 }
+            }
+        )
+    }
+
+    if (showMonitoredAppsDialog) {
+        val suggestedBankApps = listOf(
+            "HDFC MobileBanking" to "com.snapwork.hdfc",
+            "SBI YONO" to "com.sbi.lotusintouch",
+            "ICICI iMobile" to "com.csam.icici.bank.imobile",
+            "Axis Mobile" to "com.axis.mobile",
+            "Kotak811" to "com.msf.kbank.mobile"
+        )
+        AlertDialog(
+            onDismissRequest = { showMonitoredAppsDialog = false },
+            title = { Text("Monitored Apps") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Only notifications from these packages are read:",
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = newPackageInput,
+                        onValueChange = { newPackageInput = it },
+                        label = { Text("Add app package name") },
+                        placeholder = { Text("e.g. com.snapwork.hdfc") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(
+                        onClick = {
+                            val trimmed = newPackageInput.trim()
+                            if (trimmed.contains(".")) {
+                                onAddMonitoredPackage(trimmed)
+                                newPackageInput = ""
+                            }
+                        }
+                    ) {
+                        Text("+ Add Package", fontWeight = FontWeight.Bold, color = TableBorderBlack)
+                    }
+                    Text(text = "Quick-add bank apps:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+                    suggestedBankApps.filter { (_, pkg) -> pkg !in monitoredPackages }.forEach { (label, pkg) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(8.dp))
+                                .clickable { onAddMonitoredPackage(pkg) }
+                                .padding(8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextBlack)
+                                Text(text = pkg, fontSize = 10.sp, color = TextSecondary)
+                            }
+                            Text(text = "+ Add", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF065F46))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(text = "Currently monitored (${monitoredPackages.size}):", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+                    monitoredPackages.forEach { pkg ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(text = pkg, fontSize = 11.sp, color = TextBlack, modifier = Modifier.weight(1f))
+                            Text(
+                                text = "Remove",
+                                fontSize = 11.sp,
+                                color = Color(0xFFDC2626),
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clickable { onRemoveMonitoredPackage(pkg) }
+                                    .padding(start = 8.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMonitoredAppsDialog = false }) { Text("Done") }
+            }
+        )
+    }
+
+    if (showBlockedPatternsDialog) {
+        AlertDialog(
+            onDismissRequest = { showBlockedPatternsDialog = false },
+            title = { Text("Blocked Patterns") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (blockedPatterns.isEmpty()) {
+                        Text(
+                            text = "No blocked notification patterns yet.",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                    } else {
+                        blockedPatterns.forEach { pattern ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(text = pattern, fontSize = 11.sp, color = TextBlack, modifier = Modifier.weight(1f))
+                                Text(
+                                    text = "Remove",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFDC2626),
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clickable { onRemoveBlockedPattern(pattern) }
+                                        .padding(start = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBlockedPatternsDialog = false }) { Text("Done") }
             }
         )
     }

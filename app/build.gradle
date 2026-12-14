@@ -21,8 +21,32 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        release {
+            def keystorePropsFile = rootProject.file("keystore.properties")
+            if (keystorePropsFile.exists()) {
+                def props = new Properties()
+                keystorePropsFile.withInputStream { props.load(it) }
+                storeFile file(props.getProperty("storeFile"))
+                storePassword props.getProperty("storePassword")
+                keyAlias props.getProperty("keyAlias")
+                keyPassword props.getProperty("keyPassword")
+            } else if (System.getenv("PENNYPILOT_KEYSTORE_FILE") != null) {
+                storeFile file(System.getenv("PENNYPILOT_KEYSTORE_FILE"))
+                storePassword System.getenv("PENNYPILOT_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("PENNYPILOT_KEY_ALIAS")
+                keyPassword System.getenv("PENNYPILOT_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            def hasReleaseSigning = rootProject.file("keystore.properties").exists() ||
+                System.getenv("PENNYPILOT_KEYSTORE_FILE") != null
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
             optimization {
                 enable false
             }
@@ -49,6 +73,7 @@ dependencies {
     implementation "androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7"
     
     testImplementation libs.junit
+    testImplementation "org.json:json:20240303"
     androidTestImplementation platform(libs.androidx.compose.bom)
     androidTestImplementation libs.androidx.compose.ui.test.junit4
     androidTestImplementation libs.androidx.espresso.core

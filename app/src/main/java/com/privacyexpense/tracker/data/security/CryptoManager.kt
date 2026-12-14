@@ -13,11 +13,29 @@ object CryptoManager {
     private const val GCM_TAG_LENGTH = 128
     private const val IV_LENGTH = 12
 
+    const val V2_ITERATIONS = 600_000
+    const val MIN_V2_ITERATIONS = 100_000
+    const val MAX_V2_ITERATIONS = 2_000_000
+
+    private const val LEGACY_V1_BACKUP_KEY = "local_backup_key"
+    private const val LEGACY_V1_ITERATIONS = 50_000
+
     fun generateSalt(): String {
+        return bytesToHex(generateSaltBytes(16))
+    }
+
+    fun generateSaltBytes(size: Int = 16): ByteArray {
         val random = SecureRandom()
-        val salt = ByteArray(16)
+        val salt = ByteArray(size)
         random.nextBytes(salt)
-        return bytesToHex(salt)
+        return salt
+    }
+
+    fun generateIvBytes(size: Int = IV_LENGTH): ByteArray {
+        val random = SecureRandom()
+        val iv = ByteArray(size)
+        random.nextBytes(iv)
+        return iv
     }
 
     fun hashPassword(password: String, saltHex: String): String {
@@ -33,16 +51,60 @@ object CryptoManager {
         return computedHash.equals(expectedHashHex, ignoreCase = true)
     }
 
-    fun encryptPayload(plainText: String, password: String, saltHex: String): String {
-        val salt = hexToBytes(saltHex)
-        val spec = PBEKeySpec(password.toCharArray(), salt, 50_000, 256)
+    fun encryptAesGcm(
+        plainText: String,
+        password: String,
+        salt: ByteArray,
+        iv: ByteArray,
+        iterations: Int,
+        aad: ByteArray
+    ): ByteArray {
+        val spec = PBEKeySpec(password.toCharArray(), salt, iterations, KEY_LENGTH)
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         val secretKey = SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
 
-        val random = SecureRandom()
-        val iv = ByteArray(IV_LENGTH)
-        random.nextBytes(iv)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val gcmSpec = GCMParameterSpec(GCM_TAG_LENGTH, iv)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey, gcmSpec)
+        cipher.updateAAD(aad)
+        return cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+    }
 
+    fun decryptAesGcm(
+        cipherBytes: ByteArray,
+        password: String,
+        salt: ByteArray,
+        iv: ByteArray,
+        iterations: Int,
+        aad: ByteArray
+    ): String? {
+        return try {
+            val spec = PBEKeySpec(password.toCharArray(), salt, iterations, KEY_LENGTH)
+            val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            val secretKey = SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
+
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            val gcmSpec = GCMParameterSpec(GCM_TAG_LENGTH, iv)
+            cipher.init(Cipher.DECRYPT_MODE, secretKey, gcmSpec)
+            cipher.updateAAD(aad)
+            val plainBytes = cipher.doFinal(cipherBytes)
+            String(plainBytes, Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun decryptLegacyV1(encryptedCombinedHex: String, saltHex: String): String? {
+        return decryptPayload(encryptedCombinedHex, LEGACY_V1_BACKUP_KEY, saltHex)
+    }
+
+    fun encryptPayload(plainText: String, password: String, saltHex: String): String {
+        val salt = hexToBytes(saltHex)
+        val spec = PBEKeySpec(password.toCharArray(), salt, LEGACY_V1_ITERATIONS, KEY_LENGTH)
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val secretKey = SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
+
+        val iv = generateIvBytes(IV_LENGTH)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         val gcmSpec = GCMParameterSpec(GCM_TAG_LENGTH, iv)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey, gcmSpec)
@@ -59,7 +121,7 @@ object CryptoManager {
             val cipherBytes = hexToBytes(parts[1])
 
             val salt = hexToBytes(saltHex)
-            val spec = PBEKeySpec(password.toCharArray(), salt, 50_000, 256)
+            val spec = PBEKeySpec(password.toCharArray(), salt, LEGACY_V1_ITERATIONS, KEY_LENGTH)
             val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
             val secretKey = SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
 
@@ -69,7 +131,7 @@ object CryptoManager {
 
             val plainBytes = cipher.doFinal(cipherBytes)
             String(plainBytes, Charsets.UTF_8)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }

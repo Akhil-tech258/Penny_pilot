@@ -7,17 +7,26 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.privacyexpense.tracker.data.model.Category
 import com.privacyexpense.tracker.data.model.LocalProfile
 import com.privacyexpense.tracker.data.model.RecurringBill
+import com.privacyexpense.tracker.data.model.SourceChannel
 import com.privacyexpense.tracker.data.model.Transaction
 import com.privacyexpense.tracker.data.model.TransactionStatus
 import com.privacyexpense.tracker.data.model.TransactionType
+import com.privacyexpense.tracker.data.security.BackupAppSettings
+import com.privacyexpense.tracker.data.security.BackupCounts
+import com.privacyexpense.tracker.data.security.BackupManager
+import com.privacyexpense.tracker.data.security.BackupMergePlanner
+import com.privacyexpense.tracker.data.security.ValidatedBackupPayload
+import com.privacyexpense.tracker.service.TransactionDetectionEngine
+import java.util.concurrent.ConcurrentHashMap
 
 class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
     companion object {
         const val DATABASE_NAME = "privacy_expense_tracker.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
 
         private var instance: AppDatabaseHelper? = null
+        private val recentNormalizedTexts = ConcurrentHashMap<String, Long>()
 
         @Synchronized
         fun getInstance(context: Context): AppDatabaseHelper {
@@ -71,12 +80,19 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
                 category_name TEXT,
                 source_app TEXT DEFAULT '',
                 source_package TEXT DEFAULT '',
+                source_channel TEXT DEFAULT 'OTHER',
+                reference_id TEXT,
+                raw_notification_text TEXT DEFAULT '',
+                classification_uncertain INTEGER NOT NULL DEFAULT 0,
                 transaction_time INTEGER NOT NULL,
                 detected_time INTEGER NOT NULL,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0,
                 status TEXT NOT NULL
             )
             """.trimIndent()
         )
+        createTransactionIndexes(db)
 
         // Detection Rules table
         db.execSQL(
@@ -168,8 +184,47 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         }
     }
 
+    private fun createTransactionIndexes(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_tx_time ON transactions(transaction_time DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_tx_status ON transactions(status)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_tx_ref_id ON transactions(reference_id)")
+        db.execSQL(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_unique_ref
+            ON transactions(reference_id, type)
+            WHERE reference_id IS NOT NULL AND reference_id != '' AND status != 'DELETED'
+            """.trimIndent()
+        )
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Future schema migrations
+        if (oldVersion < 2) {
+            val existingCols = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(transactions)", null).use { c ->
+                while (c.moveToNext()) {
+                    existingCols.add(c.getString(1))
+                }
+            }
+            if ("source_channel" !in existingCols) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN source_channel TEXT DEFAULT 'OTHER'")
+            }
+            if ("reference_id" !in existingCols) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN reference_id TEXT")
+            }
+            if ("raw_notification_text" !in existingCols) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN raw_notification_text TEXT DEFAULT ''")
+            }
+            if ("classification_uncertain" !in existingCols) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN classification_uncertain INTEGER NOT NULL DEFAULT 0")
+            }
+            if ("created_at" !in existingCols) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
+            }
+            if ("updated_at" !in existingCols) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0")
+            }
+            createTransactionIndexes(db)
+        }
     }
 
     // --- Profile Operations ---
@@ -206,6 +261,9 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
     fun clearProfile() {
         val db = writableDatabase
         db.delete("local_profile", null, null)
+        db.delete("transactions", null, null)
+        db.delete("fake_patterns", null, null)
+        db.delete("recurring_bills", null, null)
     }
 
     // --- Category Operations ---
@@ -231,24 +289,77 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         return list
     }
 
-    // --- Transaction Operations ---
-    fun insertTransaction(transaction: Transaction): Long {
-        val db = writableDatabase
-        val values = ContentValues().apply {
+    private val txSelectColumns = """
+        id, amount, currency, type, merchant, description, category_id, category_name,
+        source_app, source_package, source_channel, reference_id, raw_notification_text,
+        classification_uncertain, transaction_time, detected_time, created_at, updated_at, status
+    """.trimIndent()
+
+    private fun readTransactionCursor(c: android.database.Cursor): Transaction {
+        val detTime = c.getLong(15)
+        val created = c.getLong(16).let { if (it > 0L) it else detTime }
+        val updated = c.getLong(17).let { if (it > 0L) it else detTime }
+        val desc = c.getString(5) ?: ""
+        val refId = c.getString(11)?.takeIf { it.isNotBlank() }
+            ?: TransactionDetectionEngine.extractNormalizedReferenceId(desc)
+        return Transaction(
+            id = c.getLong(0),
+            amount = c.getDouble(1),
+            currency = c.getString(2),
+            type = try { TransactionType.valueOf(c.getString(3)) } catch (_: Exception) { TransactionType.DEBIT },
+            merchant = c.getString(4),
+            description = desc,
+            categoryId = if (c.isNull(6)) null else c.getLong(6),
+            categoryName = c.getString(7),
+            sourceApp = c.getString(8) ?: "",
+            sourcePackage = c.getString(9) ?: "",
+            sourceChannel = try { SourceChannel.valueOf(c.getString(10) ?: "OTHER") } catch (_: Exception) { SourceChannel.OTHER },
+            referenceId = refId,
+            rawNotificationText = c.getString(12) ?: "",
+            classificationUncertain = c.getInt(13) == 1,
+            transactionTime = c.getLong(14),
+            detectedTime = detTime,
+            createdAt = created,
+            updatedAt = updated,
+            status = try { TransactionStatus.valueOf(c.getString(18)) } catch (_: Exception) { TransactionStatus.PENDING }
+        )
+    }
+
+    private fun transactionToContentValues(transaction: Transaction): ContentValues {
+        return ContentValues().apply {
             put("amount", transaction.amount)
             put("currency", transaction.currency)
             put("type", transaction.type.name)
             put("merchant", transaction.merchant)
             put("description", transaction.description)
-            put("category_id", transaction.categoryId)
+            if (transaction.categoryId != null && transaction.categoryId > 0) {
+                put("category_id", transaction.categoryId)
+            } else {
+                putNull("category_id")
+            }
             put("category_name", transaction.categoryName)
             put("source_app", transaction.sourceApp)
             put("source_package", transaction.sourcePackage)
+            put("source_channel", transaction.sourceChannel.name)
+            if (!transaction.referenceId.isNullOrBlank()) {
+                put("reference_id", transaction.referenceId)
+            } else {
+                putNull("reference_id")
+            }
+            put("raw_notification_text", transaction.rawNotificationText)
+            put("classification_uncertain", if (transaction.classificationUncertain) 1 else 0)
             put("transaction_time", transaction.transactionTime)
             put("detected_time", transaction.detectedTime)
+            put("created_at", transaction.createdAt)
+            put("updated_at", transaction.updatedAt)
             put("status", transaction.status.name)
         }
-        return db.insert("transactions", null, values)
+    }
+
+    // --- Transaction Operations ---
+    fun insertTransaction(transaction: Transaction): Long {
+        val db = writableDatabase
+        return db.insert("transactions", null, transactionToContentValues(transaction))
     }
 
     fun updateTransactionCategory(
@@ -266,6 +377,7 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
             if (description != null) {
                 put("description", description)
             }
+            put("updated_at", System.currentTimeMillis())
             put("status", TransactionStatus.SAVED.name)
         }
         return db.update("transactions", values, "id = ?", arrayOf(transactionId.toString())) > 0
@@ -279,125 +391,176 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         return getTransactionsByStatus(TransactionStatus.SAVED)
     }
 
-    private fun getTransactionsByStatus(status: TransactionStatus): List<Transaction> {
+    fun getDeletedTransactions(): List<Transaction> {
+        return getTransactionsByStatus(TransactionStatus.DELETED)
+    }
+
+    fun getTransactionById(id: Long): Transaction? {
+        val db = readableDatabase
+        val cursor = db.rawQuery(
+            "SELECT $txSelectColumns FROM transactions WHERE id = ? LIMIT 1",
+            arrayOf(id.toString())
+        )
+        cursor.use {
+            if (it.moveToFirst()) return readTransactionCursor(it)
+        }
+        return null
+    }
+
+    fun getAllTransactions(): List<Transaction> {
         val list = mutableListOf<Transaction>()
         val db = readableDatabase
         val cursor = db.rawQuery(
-            """
-            SELECT id, amount, currency, type, merchant, description, category_id, category_name, 
-                   source_app, source_package, transaction_time, detected_time, status 
-            FROM transactions 
-            WHERE status = ? 
-            ORDER BY transaction_time DESC
-            """.trimIndent(),
-            arrayOf(status.name)
+            "SELECT $txSelectColumns FROM transactions ORDER BY transaction_time DESC",
+            null
         )
         cursor.use {
             while (it.moveToNext()) {
-                list.add(
-                    Transaction(
-                        id = it.getLong(0),
-                        amount = it.getDouble(1),
-                        currency = it.getString(2),
-                        type = try { TransactionType.valueOf(it.getString(3)) } catch (e: Exception) { TransactionType.DEBIT },
-                        merchant = it.getString(4),
-                        description = it.getString(5) ?: "",
-                        categoryId = if (it.isNull(6)) null else it.getLong(6),
-                        categoryName = it.getString(7),
-                        sourceApp = it.getString(8) ?: "",
-                        sourcePackage = it.getString(9) ?: "",
-                        transactionTime = it.getLong(10),
-                        detectedTime = it.getLong(11),
-                        status = try { TransactionStatus.valueOf(it.getString(12)) } catch (e: Exception) { TransactionStatus.PENDING }
-                    )
-                )
+                list.add(readTransactionCursor(it))
             }
         }
         return list
     }
 
-    fun isDuplicateOrEnrich(incoming: Transaction, withinMs: Long = 180_000): Boolean {
-        val db = writableDatabase
-        val minTime = System.currentTimeMillis() - withinMs
+    private fun getTransactionsByStatus(status: TransactionStatus): List<Transaction> {
+        val list = mutableListOf<Transaction>()
+        val db = readableDatabase
         val cursor = db.rawQuery(
-            """
-            SELECT id, amount, type, merchant, description, source_app, detected_time 
-            FROM transactions 
-            WHERE type = ? AND ABS(amount - ?) < 0.01 AND detected_time > ?
-            ORDER BY detected_time DESC
-            """.trimIndent(),
-            arrayOf(incoming.type.name, incoming.amount.toString(), minTime.toString())
+            "SELECT $txSelectColumns FROM transactions WHERE status = ? ORDER BY transaction_time DESC",
+            arrayOf(status.name)
         )
-
-        var isDuplicate = false
         cursor.use {
             while (it.moveToNext()) {
-                val existingId = it.getLong(0)
-                val existingMerchant = it.getString(3) ?: ""
-                val existingDesc = it.getString(4) ?: ""
-                val existingSource = it.getString(5) ?: ""
-
-                // 1. Reference Number match (if both have UPI reference numbers and they match)
-                val incomingRef = extractRef(incoming.description)
-                val existingRef = extractRef(existingDesc)
-                if (incomingRef != null && existingRef != null && incomingRef == existingRef) {
-                    isDuplicate = true
-                    break
-                }
-
-                // 2. Cross-Channel Deduplication: UPI App vs Bank SMS
-                val isIncomingUpi = isUpiApp(incoming.sourceApp)
-                val isExistingUpi = isUpiApp(existingSource)
-                val isIncomingSms = isSmsApp(incoming.sourceApp)
-                val isExistingSms = isSmsApp(existingSource)
-
-                if ((isIncomingUpi && isExistingSms) || (isIncomingSms && isExistingUpi)) {
-                    isDuplicate = true
-
-                    // If incoming is from a clean UPI app (GPay, PhonePe) and existing is from Bank SMS with raw VPA/text,
-                    // upgrade the existing transaction with the cleaner merchant name and source app!
-                    if (isIncomingUpi && incoming.merchant.isNotBlank() && incoming.merchant != "Unknown Merchant") {
-                        val values = ContentValues().apply {
-                            put("merchant", incoming.merchant)
-                            put("source_app", incoming.sourceApp)
-                        }
-                        db.update("transactions", values, "id = ?", arrayOf(existingId.toString()))
-                    }
-                    break
-                }
-
-                // 3. Merchant Name similarity or Exact Match
-                val m1 = incoming.merchant.lowercase().replace(Regex("[^a-z0-9]"), "")
-                val m2 = existingMerchant.lowercase().replace(Regex("[^a-z0-9]"), "")
-                if (m1 == m2 || (m1.length >= 4 && m2.contains(m1)) || (m2.length >= 4 && m1.contains(m2))) {
-                    isDuplicate = true
-                    break
-                }
-
-                // 4. Same source app sent duplicate alert within window
-                if (incoming.sourceApp.isNotBlank() && incoming.sourceApp.equals(existingSource, ignoreCase = true)) {
-                    isDuplicate = true
-                    break
-                }
+                list.add(readTransactionCursor(it))
             }
         }
-
-        return isDuplicate
+        return list
     }
 
-    private fun extractRef(desc: String): String? {
-        val m = java.util.regex.Pattern.compile("""(?:Ref|UTR)[:\s]*(\d{10,14})""", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(desc)
-        return if (m.find()) m.group(1) else null
+    /**
+     * Atomically checks for cross-channel or reference-ID duplicates, enriches the canonical record
+     * if matched, or inserts a new transaction if unique.
+     * Returns Pair(wasInsertedAsNew, resultingTransaction).
+     */
+    @Synchronized
+    fun deduplicateAndSaveTransaction(
+        incoming: Transaction,
+        withinMs: Long = TransactionDetectionEngine.DEFAULT_DEDUP_WINDOW_MS,
+        normalizedText: String = ""
+    ): Pair<Boolean, Transaction> {
+        val now = System.currentTimeMillis()
+        val minTime = now - withinMs
+        recentNormalizedTexts.entries.removeIf { it.value < minTime }
+
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val candidates = mutableListOf<Transaction>()
+            val incomingRef = incoming.referenceId?.takeIf { it.isNotBlank() }
+
+            // 1. Always check by explicit reference ID regardless of time window
+            if (incomingRef != null) {
+                db.rawQuery(
+                    "SELECT $txSelectColumns FROM transactions WHERE reference_id = ? AND type = ? AND status != ? LIMIT 5",
+                    arrayOf(incomingRef, incoming.type.name, TransactionStatus.DELETED.name)
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        candidates.add(readTransactionCursor(c))
+                    }
+                }
+            }
+
+            // 2. Also check recent same-type, same-amount candidates within window
+            db.rawQuery(
+                "SELECT $txSelectColumns FROM transactions WHERE type = ? AND ABS(amount - ?) < 0.01 AND detected_time > ? AND status != ? ORDER BY detected_time DESC",
+                arrayOf(incoming.type.name, incoming.amount.toString(), minTime.toString(), TransactionStatus.DELETED.name)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val tx = readTransactionCursor(c)
+                    if (candidates.none { it.id == tx.id }) {
+                        candidates.add(tx)
+                    }
+                }
+            }
+
+            val recentSet = recentNormalizedTexts.keys.toSet()
+            for (existing in candidates) {
+                val decision = TransactionDetectionEngine.evaluateDuplicate(
+                    existing = existing,
+                    incoming = incoming,
+                    windowMs = withinMs,
+                    incomingNormalizedText = normalizedText,
+                    recentNormalizedTexts = recentSet
+                )
+                if (decision.isDuplicate && decision.enrichedTransaction != null) {
+                    val enriched = decision.enrichedTransaction
+                    db.update(
+                        "transactions",
+                        transactionToContentValues(enriched),
+                        "id = ?",
+                        arrayOf(existing.id.toString())
+                    )
+                    db.setTransactionSuccessful()
+                    return false to enriched
+                }
+            }
+
+            val newId = db.insert("transactions", null, transactionToContentValues(incoming))
+            if (newId == -1L) {
+                throw IllegalStateException("Insert failed")
+            }
+            if (normalizedText.isNotBlank()) {
+                recentNormalizedTexts[normalizedText] = now
+            }
+            db.setTransactionSuccessful()
+            return true to incoming.copy(id = newId)
+        } finally {
+            db.endTransaction()
+        }
     }
 
-    private fun isUpiApp(sourceApp: String): Boolean {
-        val s = sourceApp.lowercase()
-        return s.contains("google pay") || s.contains("phonepe") || s.contains("paytm") || s.contains("cred") || s.contains("bhim")
-    }
+    fun isDuplicateOrEnrich(
+        incoming: Transaction,
+        withinMs: Long = TransactionDetectionEngine.DEFAULT_DEDUP_WINDOW_MS,
+        normalizedText: String = ""
+    ): Boolean {
+        val now = System.currentTimeMillis()
+        val minTime = now - withinMs
+        recentNormalizedTexts.entries.removeIf { it.value < minTime }
 
-    private fun isSmsApp(sourceApp: String): Boolean {
-        val s = sourceApp.lowercase()
-        return s.contains("sms") || s.contains("message") || s.contains("messaging") || s.contains("bank")
+        val db = writableDatabase
+        val candidates = mutableListOf<Transaction>()
+        db.rawQuery(
+            "SELECT $txSelectColumns FROM transactions WHERE type = ? AND ABS(amount - ?) < 0.01 AND detected_time > ? AND status != ? ORDER BY detected_time DESC",
+            arrayOf(incoming.type.name, incoming.amount.toString(), minTime.toString(), TransactionStatus.DELETED.name)
+        ).use { c ->
+            while (c.moveToNext()) {
+                candidates.add(readTransactionCursor(c))
+            }
+        }
+        val recentSet = recentNormalizedTexts.keys.toSet()
+        for (existing in candidates) {
+            val decision = TransactionDetectionEngine.evaluateDuplicate(
+                existing = existing,
+                incoming = incoming,
+                windowMs = withinMs,
+                incomingNormalizedText = normalizedText,
+                recentNormalizedTexts = recentSet
+            )
+            if (decision.isDuplicate && decision.enrichedTransaction != null) {
+                db.update(
+                    "transactions",
+                    transactionToContentValues(decision.enrichedTransaction),
+                    "id = ?",
+                    arrayOf(existing.id.toString())
+                )
+                return true
+            }
+        }
+        if (normalizedText.isNotBlank()) {
+            recentNormalizedTexts[normalizedText] = now
+        }
+        return false
     }
 
     fun isDuplicateTransaction(amount: Double, merchant: String, withinMs: Long = 60_000): Boolean {
@@ -412,14 +575,35 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         return exists
     }
 
-    fun deleteTransaction(transactionId: Long): Boolean {
+    fun softDeleteTransaction(transactionId: Long): Boolean {
         val db = writableDatabase
-        return db.delete("transactions", "id = ?", arrayOf(transactionId.toString())) > 0
+        val values = ContentValues().apply {
+            put("status", TransactionStatus.DELETED.name)
+        }
+        return db.update("transactions", values, "id = ?", arrayOf(transactionId.toString())) > 0
+    }
+
+    fun restoreDeletedTransaction(transactionId: Long): Boolean {
+        val existing = getTransactionById(transactionId) ?: return false
+        val targetStatus = if (existing.categoryName.isNullOrBlank()) {
+            TransactionStatus.PENDING
+        } else {
+            TransactionStatus.SAVED
+        }
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put("status", targetStatus.name)
+        }
+        return db.update("transactions", values, "id = ?", arrayOf(transactionId.toString())) > 0
+    }
+
+    fun deleteTransaction(transactionId: Long): Boolean {
+        return softDeleteTransaction(transactionId)
     }
 
     fun addFakePattern(pattern: String) {
         val clean = pattern.trim().lowercase()
-        if (clean.length < 2) return
+        if (clean.length < 2 || clean == "sender" || clean == "unknown merchant") return
         val db = writableDatabase
         val values = ContentValues().apply {
             put("pattern", clean)
@@ -430,13 +614,16 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
 
     fun isFakePattern(text: String): Boolean {
         val lower = text.lowercase()
+        if (lower == "sender" || lower == "unknown merchant") return false
+        val normalizedTemplate = TransactionDetectionEngine.normalizeTemplateForBlock(text)
         val db = readableDatabase
         return try {
             val cursor = db.rawQuery("SELECT pattern FROM fake_patterns", null)
             cursor.use {
                 while (it.moveToNext()) {
-                    val p = it.getString(0)
-                    if (p.isNotBlank() && lower.contains(p)) {
+                    val p = it.getString(0)?.trim()?.lowercase().orEmpty()
+                    if (p.isBlank() || p == "sender" || p == "unknown merchant") continue
+                    if (lower.contains(p) || normalizedTemplate.contains(p)) {
                         return true
                     }
                 }
@@ -452,8 +639,8 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         val minTime = System.currentTimeMillis() - withinMs
         return try {
             val cursor = db.rawQuery(
-                "SELECT id FROM transactions WHERE ABS(amount - ?) < 0.01 AND detected_time > ? LIMIT 1",
-                arrayOf(amount.toString(), minTime.toString())
+                "SELECT id FROM transactions WHERE ABS(amount - ?) < 0.01 AND detected_time > ? AND status != ? LIMIT 1",
+                arrayOf(amount.toString(), minTime.toString(), TransactionStatus.DELETED.name)
             )
             cursor.use { it.moveToFirst() }
         } catch (e: Exception) {
@@ -470,9 +657,26 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
             put("category_name", transaction.categoryName)
             put("description", transaction.description)
             put("type", transaction.type.name)
+            put("classification_uncertain", if (transaction.classificationUncertain) 1 else 0)
+            put("updated_at", System.currentTimeMillis())
             put("status", transaction.status.name)
         }
         return db.update("transactions", values, "id = ?", arrayOf(transaction.id.toString())) > 0
+    }
+
+    fun switchTransactionType(transactionId: Long): Transaction? {
+        val existing = getTransactionById(transactionId) ?: return null
+        val newType = if (existing.type == TransactionType.CREDIT) {
+            TransactionType.DEBIT
+        } else {
+            TransactionType.CREDIT
+        }
+        val updated = existing.copy(
+            type = newType,
+            classificationUncertain = false,
+            updatedAt = System.currentTimeMillis()
+        )
+        return if (updateTransaction(updated)) updated else null
     }
 
     fun addCategory(category: Category): Long {
@@ -506,12 +710,273 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         db.delete("transactions", null, null)
     }
 
+    fun wipeAllData() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("local_profile", null, null)
+            db.delete("transactions", null, null)
+            db.delete("categories", null, null)
+            db.delete("recurring_bills", null, null)
+            db.delete("fake_patterns", null, null)
+            db.delete("detection_rules", null, null)
+            seedCategories(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun getFakePatterns(): List<String> {
+        val list = mutableListOf<String>()
+        val cursor = readableDatabase.rawQuery("SELECT pattern FROM fake_patterns ORDER BY created_at DESC", null)
+        cursor.use {
+            while (it.moveToNext()) {
+                list.add(it.getString(0))
+            }
+        }
+        return list
+    }
+
+    fun deleteFakePattern(pattern: String): Boolean {
+        val rows = writableDatabase.delete("fake_patterns", "pattern = ?", arrayOf(pattern))
+        return rows > 0
+    }
+
+    fun getCurrentCounts(): BackupCounts {
+        val db = readableDatabase
+        fun countTable(table: String): Int {
+            db.rawQuery("SELECT COUNT(*) FROM $table", null).use { c ->
+                return if (c.moveToFirst()) c.getInt(0) else 0
+            }
+        }
+        return BackupCounts(
+            transactions = countTable("transactions"),
+            categories = countTable("categories"),
+            recurringBills = countTable("recurring_bills"),
+            blockedPatterns = countTable("fake_patterns")
+        )
+    }
+
+    fun exportV2PayloadJson(appSettings: BackupAppSettings? = null): String {
+        val profile = getProfile()
+        return BackupManager.buildV2PayloadJson(
+            displayName = profile?.displayName,
+            categories = getCategories(),
+            transactions = getAllTransactions(),
+            recurringBills = getRecurringBills(),
+            blockedPatterns = getFakePatterns(),
+            appSettings = appSettings
+        )
+    }
+
+    fun restoreFromValidatedPayload(
+        payload: ValidatedBackupPayload,
+        restoreLegacyProfileIfMissing: Boolean = true
+    ): Boolean {
+        return try {
+            val existingProfile = getProfile()
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                // Never overwrite an existing device profile.
+                // Only restore legacy v1 profile on a fresh install.
+                if (existingProfile == null && restoreLegacyProfileIfMissing && payload.legacyProfile != null) {
+                    val p = payload.legacyProfile
+                    val values = ContentValues().apply {
+                        put("id", 1)
+                        put("display_name", p.displayName)
+                        put("password_salt", p.passwordSalt)
+                        put("password_hash", p.passwordHash)
+                        put("created_at", p.createdAt)
+                    }
+                    if (db.insert("local_profile", null, values) == -1L) {
+                        throw IllegalStateException("Failed to insert profile")
+                    }
+                }
+
+                db.delete("categories", null, null)
+                for (c in payload.categories) {
+                    val values = ContentValues().apply {
+                        put("id", c.id)
+                        put("name", c.name)
+                        put("icon_key", c.iconKey)
+                        put("color_hex", c.colorHex)
+                        put("sort_order", c.sortOrder)
+                        put("is_enabled", if (c.isEnabled) 1 else 0)
+                        put("is_notification_enabled", if (c.isNotificationEnabled) 1 else 0)
+                    }
+                    if (db.insert("categories", null, values) == -1L) {
+                        throw IllegalStateException("Failed to insert category")
+                    }
+                }
+
+                db.delete("transactions", null, null)
+                for (t in payload.transactions) {
+                    if (db.insert("transactions", null, transactionToContentValues(t)) == -1L) {
+                        throw IllegalStateException("Failed to insert transaction")
+                    }
+                }
+
+                db.delete("recurring_bills", null, null)
+                for (bill in payload.recurringBills) {
+                    val values = ContentValues().apply {
+                        put("title", bill.title)
+                        put("amount", bill.amount)
+                        put("due_day", bill.dueDay)
+                        put("category_name", bill.categoryName)
+                        put("is_active", if (bill.isActive) 1 else 0)
+                    }
+                    if (db.insert("recurring_bills", null, values) == -1L) {
+                        throw IllegalStateException("Failed to insert recurring bill")
+                    }
+                }
+
+                db.delete("fake_patterns", null, null)
+                for (pattern in payload.blockedPatterns.distinct()) {
+                    val values = ContentValues().apply {
+                        put("pattern", pattern)
+                        put("created_at", System.currentTimeMillis())
+                    }
+                    if (db.insert("fake_patterns", null, values) == -1L) {
+                        throw IllegalStateException("Failed to insert blocked pattern")
+                    }
+                }
+
+                db.setTransactionSuccessful()
+                true
+            } finally {
+                db.endTransaction()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    fun mergeFromValidatedPayload(
+        payload: ValidatedBackupPayload,
+        restoreLegacyProfileIfMissing: Boolean = true
+    ): BackupCounts? {
+        return try {
+            val existingProfile = getProfile()
+            val plan = BackupMergePlanner.planMerge(
+                existingCategories = getCategories(),
+                existingTransactions = getAllTransactions(),
+                existingBills = getRecurringBills(),
+                existingPatterns = getFakePatterns(),
+                incoming = payload
+            )
+
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                if (existingProfile == null && restoreLegacyProfileIfMissing && payload.legacyProfile != null) {
+                    val p = payload.legacyProfile
+                    val values = ContentValues().apply {
+                        put("id", 1)
+                        put("display_name", p.displayName)
+                        put("password_salt", p.passwordSalt)
+                        put("password_hash", p.passwordHash)
+                        put("created_at", p.createdAt)
+                    }
+                    if (db.insert("local_profile", null, values) == -1L) {
+                        throw IllegalStateException("Failed to insert profile")
+                    }
+                }
+
+                for (c in plan.newCategories) {
+                    val values = ContentValues().apply {
+                        put("name", c.name)
+                        put("icon_key", c.iconKey)
+                        put("color_hex", c.colorHex)
+                        put("sort_order", c.sortOrder)
+                        put("is_enabled", if (c.isEnabled) 1 else 0)
+                        put("is_notification_enabled", if (c.isNotificationEnabled) 1 else 0)
+                    }
+                    if (db.insert("categories", null, values) == -1L) {
+                        throw IllegalStateException("Failed to merge category")
+                    }
+                }
+
+                for (t in plan.newTransactions) {
+                    if (db.insert("transactions", null, transactionToContentValues(t)) == -1L) {
+                        throw IllegalStateException("Failed to merge transaction")
+                    }
+                }
+
+                for (bill in plan.newRecurringBills) {
+                    val values = ContentValues().apply {
+                        put("title", bill.title)
+                        put("amount", bill.amount)
+                        put("due_day", bill.dueDay)
+                        put("category_name", bill.categoryName)
+                        put("is_active", if (bill.isActive) 1 else 0)
+                    }
+                    if (db.insert("recurring_bills", null, values) == -1L) {
+                        throw IllegalStateException("Failed to merge recurring bill")
+                    }
+                }
+
+                for (pattern in plan.newBlockedPatterns) {
+                    val values = ContentValues().apply {
+                        put("pattern", pattern)
+                        put("created_at", System.currentTimeMillis())
+                    }
+                    if (db.insert("fake_patterns", null, values) == -1L) {
+                        throw IllegalStateException("Failed to merge blocked pattern")
+                    }
+                }
+
+                db.setTransactionSuccessful()
+                plan.counts()
+            } finally {
+                db.endTransaction()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    fun undoRestoreFromSnapshot(
+        snapshotPayload: ValidatedBackupPayload,
+        restoreAppliedAt: Long
+    ): Boolean {
+        val postRestoreTransactions = if (restoreAppliedAt > 0L) {
+            getAllTransactions().filter { it.createdAt > restoreAppliedAt }
+        } else {
+            emptyList()
+        }
+
+        val restored = restoreFromValidatedPayload(
+            payload = snapshotPayload,
+            restoreLegacyProfileIfMissing = false
+        )
+        if (!restored) return false
+
+        if (postRestoreTransactions.isNotEmpty()) {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (tx in postRestoreTransactions) {
+                    db.insert("transactions", null, transactionToContentValues(tx))
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        return true
+    }
+
     // Export all local data to clean JSON for encrypted backup
-    fun exportDataAsJson(): String {
+    fun exportDataAsJson(settings: org.json.JSONObject? = null): String {
         val profile = getProfile()
         val categories = getCategories()
         val saved = getSavedTransactions()
         val pending = getPendingTransactions()
+        val recurringBills = getRecurringBills()
 
         val json = org.json.JSONObject()
         profile?.let {
@@ -559,6 +1024,30 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
             txArray.put(obj)
         }
         json.put("transactions", txArray)
+
+        val billArray = org.json.JSONArray()
+        for (bill in recurringBills) {
+            val obj = org.json.JSONObject().apply {
+                put("title", bill.title)
+                put("amount", bill.amount)
+                put("dueDay", bill.dueDay)
+                put("categoryName", bill.categoryName)
+                put("isActive", bill.isActive)
+            }
+            billArray.put(obj)
+        }
+        json.put("recurringBills", billArray)
+
+        val fakeArray = org.json.JSONArray()
+        val fakeCursor = readableDatabase.rawQuery("SELECT pattern FROM fake_patterns", null)
+        fakeCursor.use {
+            while (it.moveToNext()) {
+                fakeArray.put(it.getString(0))
+            }
+        }
+        json.put("fakePatterns", fakeArray)
+
+        settings?.let { json.put("settings", it) }
         json.put("exportedAt", System.currentTimeMillis())
 
         return json.toString()
@@ -624,6 +1113,42 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
                             put("status", t.optString("status", "SAVED"))
                         }
                         db.insert("transactions", null, values)
+                    }
+                }
+
+                if (json.has("recurringBills")) {
+                    val billArr = json.getJSONArray("recurringBills")
+                    db.delete("recurring_bills", null, null)
+                    for (i in 0 until billArr.length()) {
+                        val bill = billArr.getJSONObject(i)
+                        val values = ContentValues().apply {
+                            put("title", bill.getString("title"))
+                            put("amount", bill.getDouble("amount"))
+                            put("due_day", bill.getInt("dueDay"))
+                            put("category_name", bill.optString("categoryName", ""))
+                            put("is_active", if (bill.optBoolean("isActive", true)) 1 else 0)
+                        }
+                        db.insert("recurring_bills", null, values)
+                    }
+                }
+
+                if (json.has("fakePatterns")) {
+                    val fakeArr = json.getJSONArray("fakePatterns")
+                    db.delete("fake_patterns", null, null)
+                    for (i in 0 until fakeArr.length()) {
+                        val pattern = fakeArr.optString(i)
+                        if (pattern.isNotBlank()) {
+                            val values = ContentValues().apply {
+                                put("pattern", pattern)
+                                put("created_at", System.currentTimeMillis())
+                            }
+                            db.insertWithOnConflict(
+                                "fake_patterns",
+                                null,
+                                values,
+                                SQLiteDatabase.CONFLICT_IGNORE
+                            )
+                        }
                     }
                 }
 
