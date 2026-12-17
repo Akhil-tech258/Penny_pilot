@@ -1,5 +1,6 @@
 package com.privacyexpense.tracker
 
+import com.privacyexpense.tracker.data.db.resolveFailedTransactionInsert
 import com.privacyexpense.tracker.data.model.SourceChannel
 import com.privacyexpense.tracker.data.model.Transaction
 import com.privacyexpense.tracker.data.model.TransactionType
@@ -95,6 +96,24 @@ class DeduplicationAndNotificationTest {
             detectedTime = now + 5_000L
         )
         assertFalse(TransactionDetectionEngine.evaluateDuplicate(tx1, tx2).isDuplicate)
+    }
+
+    @Test
+    fun failedInsertWithMatchingReferenceReturnsExistingTransactionAsDuplicate() {
+        val existing = Transaction(
+            id = 42,
+            amount = 450.0,
+            type = TransactionType.DEBIT,
+            merchant = "Existing merchant",
+            referenceId = "612345678901"
+        )
+
+        val result = resolveFailedTransactionInsert(-1L, existing)
+
+        assertEquals(false, result?.first)
+        assertEquals(existing, result?.second)
+        assertNull(resolveFailedTransactionInsert(43L, existing))
+        assertNull(resolveFailedTransactionInsert(-1L, null))
     }
 
     @Test

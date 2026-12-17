@@ -1,11 +1,16 @@
 package com.privacyexpense.tracker.service
 
 import android.app.Notification
+import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.content.SharedPreferences
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Log
 import com.privacyexpense.tracker.data.db.AppDatabaseHelper
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 object NotificationSourceAllowlist {
     const val PREF_MONITORED_PACKAGES = "monitored_packages"
@@ -48,8 +53,28 @@ object NotificationSourceAllowlist {
 }
 
 class TransactionNotificationListener : NotificationListenerService() {
+    companion object {
+        private const val TAG = "TransactionListener"
+    }
+
+    private val notificationExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
+        try {
+            notificationExecutor.execute {
+                try {
+                    processNotification(sbn)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to process transaction notification.", e)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to queue transaction notification.", e)
+        }
+    }
+
+    private fun processNotification(sbn: StatusBarNotification) {
         val prefs = getSharedPreferences("expense_tracker_session", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("detection_enabled", true)) return
 
@@ -102,5 +127,17 @@ class TransactionNotificationListener : NotificationListenerService() {
                 )
             }
         }
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            requestRebind(ComponentName(this, TransactionNotificationListener::class.java))
+        }
+    }
+
+    override fun onDestroy() {
+        notificationExecutor.shutdown()
+        super.onDestroy()
     }
 }

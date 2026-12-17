@@ -42,7 +42,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.privacyexpense.tracker.data.model.Category
@@ -55,8 +54,8 @@ import com.privacyexpense.tracker.ui.theme.TextSecondary
 @Composable
 fun BackupScreen(
     onBack: () -> Unit,
-    onCreateBackupClick: (String) -> Unit,
-    onRestoreBackupClick: (String) -> Unit,
+    onCreateBackupClick: () -> Unit,
+    onRestoreBackupClick: () -> Unit,
     onClearAllDataClick: () -> Unit = {},
     onUndoLastRestoreClick: () -> Unit = {},
     hasSafetySnapshot: Boolean = false,
@@ -67,11 +66,6 @@ fun BackupScreen(
 ) {
     BackHandler(enabled = !isBusy) { onBack() }
     var showClearDialog by remember { mutableStateOf(false) }
-    var showCreatePasswordDialog by remember { mutableStateOf(false) }
-    var showRestorePasswordDialog by remember { mutableStateOf(false) }
-    var backupPassword by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var dialogError by remember { mutableStateOf<String?>(null) }
 
     Box(
         modifier = Modifier
@@ -98,7 +92,7 @@ fun BackupScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "Encrypted Backup",
+                text = "Backup",
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
                 color = TextBlack
@@ -130,7 +124,7 @@ fun BackupScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = TextBlack)
-                    Text(text = "Processing encrypted backup...", fontSize = 13.sp, color = TextBlack)
+                    Text(text = "Processing backup...", fontSize = 13.sp, color = TextBlack)
                 }
             }
 
@@ -140,10 +134,7 @@ fun BackupScreen(
                     .fillMaxWidth()
                     .border(1.5.dp, TableBorderBlack, RoundedCornerShape(14.dp))
                     .clickable(enabled = !isBusy) {
-                        backupPassword = ""
-                        confirmPassword = ""
-                        dialogError = null
-                        showCreatePasswordDialog = true
+                        onCreateBackupClick()
                     },
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = AvatarPeach.copy(alpha = 0.25f))
@@ -155,8 +146,8 @@ fun BackupScreen(
                     Text(text = "💾", fontSize = 28.sp)
                     Spacer(modifier = Modifier.width(16.dp))
                     Column {
-                        Text(text = "Create Encrypted Backup", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextBlack)
-                        Text(text = "Export AES-256-GCM .ppbackup file to storage", fontSize = 12.sp, color = TextSecondary)
+                        Text(text = "Create Backup", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextBlack)
+                        Text(text = "Export a .ppbackup file to storage", fontSize = 12.sp, color = TextSecondary)
                     }
                 }
             }
@@ -169,9 +160,7 @@ fun BackupScreen(
                     .fillMaxWidth()
                     .border(1.dp, Color.LightGray.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
                     .clickable(enabled = !isBusy) {
-                        backupPassword = ""
-                        dialogError = null
-                        showRestorePasswordDialog = true
+                        onRestoreBackupClick()
                     },
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White)
@@ -184,7 +173,7 @@ fun BackupScreen(
                     Spacer(modifier = Modifier.width(16.dp))
                     Column {
                         Text(text = "Restore from Backup File", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextBlack)
-                        Text(text = "Select a previously saved .ppbackup or v1 file", fontSize = 12.sp, color = TextSecondary)
+                        Text(text = "Select a previously saved backup file", fontSize = 12.sp, color = TextSecondary)
                     }
                 }
             }
@@ -207,7 +196,7 @@ fun BackupScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column {
                             Text(text = "Undo last restore", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextBlack)
-                            Text(text = "Revert to the safety snapshot taken before the last restore", fontSize = 11.sp, color = TextSecondary)
+                            Text(text = "Available for 7 days after restore", fontSize = 11.sp, color = TextSecondary)
                         }
                     }
                 }
@@ -249,7 +238,7 @@ fun BackupScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Encrypted Backup Includes:",
+                        text = "Backup Includes:",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextBlack
@@ -258,7 +247,7 @@ fun BackupScreen(
                     Text(text = "✓ All transaction history (amounts, merchants, dates)", fontSize = 12.sp, color = TextSecondary)
                     Text(text = "✓ Custom categories and notification priority", fontSize = 12.sp, color = TextSecondary)
                     Text(text = "✓ User profile credentials and settings", fontSize = 12.sp, color = TextSecondary)
-                    Text(text = "✓ AES-256-GCM authenticated cipher with PBKDF2 salt", fontSize = 12.sp, color = TextSecondary)
+                    Text(text = "Backup files are unencrypted; store them somewhere private.", fontSize = 12.sp, color = TextSecondary)
                 }
             }
 
@@ -302,10 +291,7 @@ fun BackupScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
                         showClearDialog = false
-                        backupPassword = ""
-                        confirmPassword = ""
-                        dialogError = null
-                        showCreatePasswordDialog = true
+                        onCreateBackupClick()
                     }) {
                         Text("Backup First", color = TextBlack, fontWeight = FontWeight.SemiBold)
                     }
@@ -325,86 +311,6 @@ fun BackupScreen(
         )
     }
 
-    if (showCreatePasswordDialog) {
-        AlertDialog(
-            onDismissRequest = { showCreatePasswordDialog = false },
-            title = { Text("Protect Backup") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Warning: A forgotten backup password cannot be recovered.",
-                        fontSize = 12.sp,
-                        color = Color(0xFFB45309),
-                        fontWeight = FontWeight.Medium
-                    )
-                    OutlinedTextField(
-                        value = backupPassword,
-                        onValueChange = { backupPassword = it; dialogError = null },
-                        label = { Text("Backup password (min 8 chars)") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation()
-                    )
-                    OutlinedTextField(
-                        value = confirmPassword,
-                        onValueChange = { confirmPassword = it; dialogError = null },
-                        label = { Text("Confirm backup password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation()
-                    )
-                    dialogError?.let { err ->
-                        Text(text = err, fontSize = 12.sp, color = Color.Red)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    when {
-                        backupPassword.length < 8 -> dialogError = "Password must be at least 8 characters."
-                        backupPassword != confirmPassword -> dialogError = "Passwords do not match."
-                        else -> {
-                            showCreatePasswordDialog = false
-                            onCreateBackupClick(backupPassword)
-                        }
-                    }
-                }) { Text("Encrypt & Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreatePasswordDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    if (showRestorePasswordDialog) {
-        AlertDialog(
-            onDismissRequest = { showRestorePasswordDialog = false },
-            title = { Text("Restore Backup") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Enter the backup password (leave blank only for legacy v1 backups).",
-                        fontSize = 12.sp,
-                        color = TextSecondary
-                    )
-                    OutlinedTextField(
-                        value = backupPassword,
-                        onValueChange = { backupPassword = it },
-                        label = { Text("Backup password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showRestorePasswordDialog = false
-                    onRestoreBackupClick(backupPassword)
-                }) { Text("Select File") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRestorePasswordDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
 }
 
 @Composable

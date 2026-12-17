@@ -64,6 +64,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 fun SignatureSplitHomeScreen(
     userName: String = "Akhil",
     pendingCount: Int = 1,
+    showBackupReminder: Boolean = false,
     onNavigateToTransactions: () -> Unit,
     onNavigateToRecurringBills: () -> Unit = {},
     onNavigateToBackup: () -> Unit,
@@ -243,6 +244,26 @@ fun SignatureSplitHomeScreen(
                     fontStyle = FontStyle.Italic,
                     color = TextSecondary,
                     textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        if (showBackupReminder && !isProfileMaximized) {
+            Card(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .clickable(onClick = onNavigateToBackup),
+                colors = CardDefaults.cardColors(containerColor = AvatarPeach.copy(alpha = 0.8f)),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(
+                    text = "Reminder: create a backup of your transactions",
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextBlack
                 )
             }
         }
