@@ -62,7 +62,7 @@ import com.privacyexpense.tracker.ui.theme.TextSecondary
 fun WelcomeScreen(
     onCreateProfileClick: () -> Unit,
     onLoginClick: () -> Unit,
-    onRestoreBackupClick: (String) -> Unit,
+    onRestoreBackupClick: () -> Unit,
     hasExistingProfile: Boolean = false,
     onVerifyExistingProfilePassword: ((String) -> Boolean)? = null,
     isBusy: Boolean = false,
@@ -70,7 +70,6 @@ fun WelcomeScreen(
     statusIsError: Boolean = false
 ) {
     var showRestorePasswordDialog by remember { mutableStateOf(false) }
-    var restorePassword by remember { mutableStateOf("") }
     var existingProfilePassword by remember { mutableStateOf("") }
     var restoreDialogError by remember { mutableStateOf<String?>(null) }
     Box(
@@ -196,10 +195,13 @@ fun WelcomeScreen(
                         .border(1.dp, Color.LightGray, RoundedCornerShape(14.dp))
                         .background(Color.White)
                         .clickable(enabled = !isBusy) {
-                            restorePassword = ""
-                            existingProfilePassword = ""
-                            restoreDialogError = null
-                            showRestorePasswordDialog = true
+                            if (hasExistingProfile) {
+                                existingProfilePassword = ""
+                                restoreDialogError = null
+                                showRestorePasswordDialog = true
+                            } else {
+                                onRestoreBackupClick()
+                            }
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -260,18 +262,6 @@ fun WelcomeScreen(
                             visualTransformation = PasswordVisualTransformation()
                         )
                     }
-                    Text(
-                        text = "Enter the backup password (leave blank only for legacy v1 backups).",
-                        fontSize = 12.sp,
-                        color = TextSecondary
-                    )
-                    OutlinedTextField(
-                        value = restorePassword,
-                        onValueChange = { restorePassword = it; restoreDialogError = null },
-                        label = { Text("Backup password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation()
-                    )
                     restoreDialogError?.let { err ->
                         Text(text = err, fontSize = 12.sp, color = Color.Red)
                     }
@@ -287,7 +277,7 @@ fun WelcomeScreen(
                         }
                     }
                     showRestorePasswordDialog = false
-                    onRestoreBackupClick(restorePassword)
+                    onRestoreBackupClick()
                 }) { Text("Select File") }
             },
             dismissButton = {

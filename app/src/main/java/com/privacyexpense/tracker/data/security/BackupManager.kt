@@ -10,7 +10,7 @@ import com.privacyexpense.tracker.data.model.TransactionType
 import com.privacyexpense.tracker.service.TransactionDetectionEngine
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Base64
+import java.util.TreeMap
 import kotlin.math.abs
 
 data class BackupCounts(
@@ -46,9 +46,14 @@ data class ValidatedBackupPayload(
     )
 }
 
+data class ReplaceRestoreTransactions(
+    val transactions: List<Transaction>,
+    val duplicatesSkipped: Int
+)
+
 sealed class BackupResult {
     data class Success(val counts: BackupCounts, val backup: ValidatedBackupPayload? = null) : BackupResult()
-    object WrongPasswordOrDamaged : BackupResult()
+    object PasswordProtected : BackupResult()
     object NotABackup : BackupResult()
     data class UnsupportedVersion(val version: Int) : BackupResult()
     object TooLarge : BackupResult()
@@ -58,48 +63,60 @@ sealed class BackupResult {
 object BackupManager {
     const val MAX_BACKUP_BYTES = 20L * 1024L * 1024L
     const val BACKUP_FORMAT = "pennypilot-backup"
-    const val BACKUP_KDF = "PBKDF2WithHmacSHA256"
-
-    fun buildV2Aad(
-        format: String,
-        version: Int,
-        kdf: String,
-        iterations: Int,
-        saltB64: String,
-        ivB64: String
-    ): ByteArray {
-        return "$format|$version|$kdf|$iterations|$saltB64|$ivB64".toByteArray(Charsets.UTF_8)
-    }
-
-    fun createV2BackupEnvelope(
-        payloadJson: String,
-        password: String,
-        iterations: Int = CryptoManager.V2_ITERATIONS
-    ): String {
-        require(password.length >= 8) { "Password must be at least 8 characters" }
-        val salt = CryptoManager.generateSaltBytes(16)
-        val iv = CryptoManager.generateIvBytes(12)
-        val encoder = Base64.getEncoder()
-        val saltB64 = encoder.encodeToString(salt)
-        val ivB64 = encoder.encodeToString(iv)
-        val aad = buildV2Aad(BACKUP_FORMAT, 2, BACKUP_KDF, iterations, saltB64, ivB64)
-        val cipherBytes = CryptoManager.encryptAesGcm(payloadJson, password, salt, iv, iterations, aad)
-        val payloadB64 = encoder.encodeToString(cipherBytes)
-
+    fun createBackupEnvelope(payloadJson: String): String {
         return JSONObject().apply {
             put("format", BACKUP_FORMAT)
-            put("version", 2)
-            put("kdf", BACKUP_KDF)
-            put("iterations", iterations)
-            put("salt", saltB64)
-            put("iv", ivB64)
-            put("payload", payloadB64)
+            put("version", 3)
+            put("payload", JSONObject(payloadJson))
         }.toString(2)
     }
 
-    fun parseAndDecryptBackup(
+    fun remapTransactionCategoryIds(
+        transactions: List<Transaction>,
+        backupCategories: List<Category>,
+        localCategories: List<Category>
+    ): List<Transaction> {
+        val localIdsByName = localCategories.associate {
+            it.name.trim().lowercase() to it.id
+        }
+        val backupIdsToLocalIds = backupCategories.mapNotNull { backupCategory ->
+            val localId = localIdsByName[backupCategory.name.trim().lowercase()]
+                ?: return@mapNotNull null
+            backupCategory.id to localId
+        }.toMap()
+        return transactions.map { transaction ->
+            transaction.copy(
+                categoryId = transaction.categoryId?.let { backupIdsToLocalIds[it] }
+            )
+        }
+    }
+
+    fun deduplicateTransactionsForReplace(transactions: List<Transaction>): ReplaceRestoreTransactions {
+        val latestIndicesByReference = mutableMapOf<Pair<String, TransactionType>, Int>()
+        transactions.forEachIndexed { index, transaction ->
+            if (transaction.status == TransactionStatus.DELETED) return@forEachIndexed
+            val referenceId = transaction.referenceId?.takeIf { it.isNotBlank() } ?: return@forEachIndexed
+            val key = referenceId to transaction.type
+            val previousIndex = latestIndicesByReference[key]
+            if (previousIndex == null || transaction.updatedAt >= transactions[previousIndex].updatedAt) {
+                latestIndicesByReference[key] = index
+            }
+        }
+
+        val deduplicated = transactions.filterIndexed { index, transaction ->
+            if (transaction.status == TransactionStatus.DELETED) return@filterIndexed true
+            val referenceId = transaction.referenceId?.takeIf { it.isNotBlank() }
+                ?: return@filterIndexed true
+            latestIndicesByReference[referenceId to transaction.type] == index
+        }
+        return ReplaceRestoreTransactions(
+            transactions = deduplicated,
+            duplicatesSkipped = transactions.size - deduplicated.size
+        )
+    }
+
+    fun parseBackup(
         rawContent: String,
-        password: String,
         contentByteLength: Long? = null
     ): BackupResult {
         if (contentByteLength != null && contentByteLength > MAX_BACKUP_BYTES) {
@@ -122,51 +139,25 @@ object BackupManager {
         val version = rawVersion.toInt()
 
         return when (version) {
-            2 -> parseV2(wrapper, password)
-            1 -> parseV1(wrapper, password)
+            3 -> parseV3(wrapper)
+            2 -> BackupResult.PasswordProtected
+            1 -> parseV1(wrapper)
             else -> BackupResult.UnsupportedVersion(version)
         }
     }
 
-    private fun parseV2(wrapper: JSONObject, password: String): BackupResult {
-        val format = wrapper.optString("format", "")
-        val kdf = wrapper.optString("kdf", "")
-        val saltB64 = wrapper.optString("salt", "")
-        val ivB64 = wrapper.optString("iv", "")
-        val payloadB64 = wrapper.optString("payload", "")
-        val rawIterations = wrapper.opt("iterations")
-
-        if (format != BACKUP_FORMAT ||
-            kdf != BACKUP_KDF ||
-            saltB64.isBlank() ||
-            ivB64.isBlank() ||
-            payloadB64.isBlank() ||
-            rawIterations !is Number
-        ) {
+    private fun parseV3(wrapper: JSONObject): BackupResult {
+        if (wrapper.optString("format", "") != BACKUP_FORMAT) {
             return BackupResult.NotABackup
         }
-
-        val iterations = rawIterations.toInt()
-        if (iterations < CryptoManager.MIN_V2_ITERATIONS || iterations > CryptoManager.MAX_V2_ITERATIONS) {
-            return BackupResult.NotABackup
-        }
-
-        val decoder = Base64.getDecoder()
-        val salt = try { decoder.decode(saltB64) } catch (_: Exception) { return BackupResult.WrongPasswordOrDamaged }
-        val iv = try { decoder.decode(ivB64) } catch (_: Exception) { return BackupResult.WrongPasswordOrDamaged }
-        val cipherBytes = try { decoder.decode(payloadB64) } catch (_: Exception) { return BackupResult.WrongPasswordOrDamaged }
-
-        val aad = buildV2Aad(format, 2, kdf, iterations, saltB64, ivB64)
-        val decrypted = CryptoManager.decryptAesGcm(cipherBytes, password, salt, iv, iterations, aad)
-            ?: return BackupResult.WrongPasswordOrDamaged
-
-        val validated = validatePayloadJson(decrypted, version = 2)
+        val payload = wrapper.optJSONObject("payload") ?: return BackupResult.NotABackup
+        val validated = validatePayloadJson(payload.toString(), version = 3)
             ?: return BackupResult.NotABackup
 
         return BackupResult.Success(validated.counts(), validated)
     }
 
-    private fun parseV1(wrapper: JSONObject, password: String): BackupResult {
+    private fun parseV1(wrapper: JSONObject): BackupResult {
         val salt = wrapper.optString("salt", "")
         val payload = wrapper.optString("payload", "")
         if (salt.isBlank() || payload.isBlank()) {
@@ -174,8 +165,7 @@ object BackupManager {
         }
 
         val decrypted = CryptoManager.decryptLegacyV1(payload, salt)
-            ?: (if (password.isNotEmpty()) CryptoManager.decryptPayload(payload, password, salt) else null)
-            ?: return BackupResult.WrongPasswordOrDamaged
+            ?: return BackupResult.PasswordProtected
 
         val validated = validatePayloadJson(decrypted, version = 1)
             ?: return BackupResult.NotABackup
@@ -500,12 +490,14 @@ object BackupMergePlanner {
 
         val activeExistingTx = existingTransactions.filter { it.status != TransactionStatus.DELETED }
         val newTransactions = mutableListOf<Transaction>()
+        val transactionIndex = TransactionDedupIndex()
+        activeExistingTx.forEach(transactionIndex::add)
 
         for (candidate in incoming.transactions) {
             if (candidate.status == TransactionStatus.DELETED) continue
-            val isDuplicate = isTransactionDuplicate(activeExistingTx + newTransactions, candidate)
-            if (!isDuplicate) {
+            if (!transactionIndex.hasDuplicate(candidate)) {
                 newTransactions.add(candidate)
+                transactionIndex.add(candidate)
             }
         }
 
@@ -530,40 +522,66 @@ object BackupMergePlanner {
         )
     }
 
-    private fun isTransactionDuplicate(existingList: List<Transaction>, incoming: Transaction): Boolean {
-        val incomingRef = incoming.referenceId?.takeIf { it.isNotBlank() }
-            ?: TransactionDetectionEngine.extractNormalizedReferenceId(incoming.description)
+    private class TransactionDedupIndex {
+        private val byReference = mutableMapOf<String, MutableList<Transaction>>()
+        private val byTypeAndTime = mutableMapOf<TransactionType, TreeMap<Long, MutableList<Transaction>>>()
+        private val referencesByTransaction = mutableMapOf<Transaction, String?>()
 
-        for (existing in existingList) {
-            val existingRef = existing.referenceId?.takeIf { it.isNotBlank() }
-                ?: TransactionDetectionEngine.extractNormalizedReferenceId(existing.description)
-
-            // 1. Valid UPI reference ID match (same ref + same direction)
-            if (incomingRef != null && existingRef != null) {
-                if (incomingRef == existingRef && existing.type == incoming.type) {
-                    return true
-                }
-                // Conflicting explicit reference IDs are never duplicates
-                if (incomingRef != existingRef) {
-                    continue
-                }
+        fun add(transaction: Transaction) {
+            val reference = referenceId(transaction)
+            referencesByTransaction[transaction] = reference
+            if (reference != null) {
+                byReference.getOrPut(reference) { mutableListOf() }.add(transaction)
             }
-
-            // 2. Same amount, direction, and timestamp within 5-minute window + compatible merchant
-            if (existing.type == incoming.type &&
-                abs(existing.amount - incoming.amount) < 0.01 &&
-                abs(existing.transactionTime - incoming.transactionTime) <= SECONDARY_MATCH_WINDOW_MS
-            ) {
-                val m1 = existing.merchant.trim().lowercase()
-                val m2 = incoming.merchant.trim().lowercase()
-                if (m1 == m2 || m1.isBlank() || m2.isBlank() ||
-                    m1 == "unknown merchant" || m2 == "unknown merchant" ||
-                    m1 == "sender" || m2 == "sender"
-                ) {
-                    return true
-                }
-            }
+            val timeIndex = byTypeAndTime.getOrPut(transaction.type) { TreeMap() }
+            timeIndex.getOrPut(transaction.transactionTime) { mutableListOf() }.add(transaction)
         }
-        return false
+
+        fun hasDuplicate(incoming: Transaction): Boolean {
+            val incomingReference = referenceId(incoming)
+            if (incomingReference != null &&
+                byReference[incomingReference].orEmpty().any { it.type == incoming.type }
+            ) {
+                return true
+            }
+
+            val start = incoming.transactionTime - SECONDARY_MATCH_WINDOW_MS
+            val end = incoming.transactionTime + SECONDARY_MATCH_WINDOW_MS
+            val candidates = byTypeAndTime[incoming.type]
+                ?.subMap(start, true, end, true)
+                ?.values
+                ?: return false
+
+            for (transactionsAtTime in candidates) {
+                for (existing in transactionsAtTime) {
+                    val existingReference = referencesByTransaction[existing]
+                    if (incomingReference != null && existingReference != null &&
+                        incomingReference != existingReference
+                    ) {
+                        continue
+                    }
+                    if (abs(existing.amount - incoming.amount) < 0.01 &&
+                        merchantsCompatible(existing.merchant, incoming.merchant)
+                    ) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        private fun referenceId(transaction: Transaction): String? {
+            return transaction.referenceId?.takeIf { it.isNotBlank() }
+                ?: TransactionDetectionEngine.extractNormalizedReferenceId(transaction.description)
+        }
+
+        private fun merchantsCompatible(first: String, second: String): Boolean {
+            val firstName = first.trim().lowercase()
+            val secondName = second.trim().lowercase()
+            return firstName == secondName ||
+                firstName.isBlank() || secondName.isBlank() ||
+                firstName == "unknown merchant" || secondName == "unknown merchant" ||
+                firstName == "sender" || secondName == "sender"
+        }
     }
 }

@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -35,10 +37,22 @@ class BackupViewModel : ViewModel() {
         const val SAFETY_SNAPSHOT_FILENAME = "safety_snapshot_before_restore.json"
         const val PREF_LAST_BACKUP_TIME = "last_backup_time"
         const val PREF_LAST_RESTORE_TIME = "last_restore_applied_at"
-    }
+        const val PREF_LEGACY_V1_WARNING_SHOWN = "legacy_v1_backup_warning_shown"
+        const val SAFETY_SNAPSHOT_RETENTION_MS = 7L * 24L * 60L * 60L * 1000L
+        const val BACKUP_REMINDER_INTERVAL_MS = 14L * 24L * 60L * 60L * 1000L
 
-    // Kept strictly in memory; never persisted or logged.
-    private var pendingPassword: String = ""
+        fun isSafetySnapshotExpired(lastModified: Long, now: Long): Boolean {
+            return lastModified > 0L && now - lastModified >= SAFETY_SNAPSHOT_RETENTION_MS
+        }
+
+        fun shouldShowBackupReminder(lastBackupTime: Long, transactionCount: Int, now: Long): Boolean {
+            return if (lastBackupTime <= 0L) {
+                transactionCount > 20
+            } else {
+                now - lastBackupTime >= BACKUP_REMINDER_INTERVAL_MS
+            }
+        }
+    }
 
     var isBusy by mutableStateOf(false)
         private set
@@ -55,14 +69,6 @@ class BackupViewModel : ViewModel() {
     var hasSafetySnapshot by mutableStateOf(false)
         private set
 
-    fun setPendingPassword(password: String) {
-        pendingPassword = password
-    }
-
-    fun clearPendingPassword() {
-        pendingPassword = ""
-    }
-
     fun clearStatus() {
         statusMessage = null
         statusIsError = false
@@ -73,8 +79,16 @@ class BackupViewModel : ViewModel() {
         statusIsError = true
     }
 
-    fun refreshSnapshotState(context: Context) {
-        hasSafetySnapshot = File(context.filesDir, SAFETY_SNAPSHOT_FILENAME).exists()
+    fun refreshSnapshotState(context: Context, prefs: SharedPreferences? = null) {
+        val snapshotFile = File(context.filesDir, SAFETY_SNAPSHOT_FILENAME)
+        if (snapshotFile.exists() && isSafetySnapshotExpired(snapshotFile.lastModified(), System.currentTimeMillis())) {
+            if (snapshotFile.delete()) {
+                prefs?.edit()?.remove(PREF_LAST_RESTORE_TIME)?.apply()
+            } else {
+                setError("Could not remove the expired restore snapshot.")
+            }
+        }
+        hasSafetySnapshot = snapshotFile.exists()
     }
 
     fun cancelRestoreConfirmation() {
@@ -89,13 +103,6 @@ class BackupViewModel : ViewModel() {
         onFinished: () -> Unit = {}
     ) {
         if (isBusy) return
-        val password = pendingPassword
-        clearPendingPassword()
-        if (password.length < 8) {
-            setError("Backup password must be at least 8 characters.")
-            return
-        }
-
         isBusy = true
         clearStatus()
 
@@ -104,7 +111,13 @@ class BackupViewModel : ViewModel() {
                 try {
                     val appSettings = readAppSettings(prefs)
                     val payloadJson = dbHelper.exportV2PayloadJson(appSettings)
-                    val envelope = BackupManager.createV2BackupEnvelope(payloadJson, password)
+                    val expectedPayload = BackupManager.validatePayloadJson(payloadJson, version = 3)
+                        ?: return@withContext BackupResult.IoError("Backup data could not be validated.")
+                    val envelope = BackupManager.createBackupEnvelope(payloadJson)
+                    val verified = BackupManager.parseBackup(envelope)
+                    if (verified !is BackupResult.Success || verified.counts != expectedPayload.counts()) {
+                        return@withContext BackupResult.IoError("Backup verification failed; no file was saved.")
+                    }
                     val outStream = context.contentResolver.openOutputStream(uri, "wt")
                         ?: return@withContext BackupResult.IoError("Could not open backup file for writing.")
                     outStream.use { stream ->
@@ -113,7 +126,7 @@ class BackupViewModel : ViewModel() {
                     }
                     val now = System.currentTimeMillis()
                     prefs.edit().putLong(PREF_LAST_BACKUP_TIME, now).apply()
-                    BackupResult.Success(dbHelper.getCurrentCounts())
+                    BackupResult.Success(expectedPayload.counts())
                 } catch (e: IOException) {
                     BackupResult.IoError(e.localizedMessage ?: "Failed to write backup file.")
                 } catch (e: Exception) {
@@ -124,7 +137,7 @@ class BackupViewModel : ViewModel() {
             isBusy = false
             when (result) {
                 is BackupResult.Success -> {
-                    statusMessage = "Encrypted v2 backup saved (${result.counts.transactions} transactions, ${result.counts.categories} categories)."
+                    statusMessage = "Backup saved (${result.counts.transactions} transactions, ${result.counts.categories} categories)."
                     statusIsError = false
                     onFinished()
                 }
@@ -140,9 +153,6 @@ class BackupViewModel : ViewModel() {
         dbHelper: AppDatabaseHelper
     ) {
         if (isBusy) return
-        val password = pendingPassword
-        clearPendingPassword()
-
         isBusy = true
         clearStatus()
 
@@ -178,7 +188,7 @@ class BackupViewModel : ViewModel() {
                     }
 
                     val content = String(bytes, Charsets.UTF_8)
-                    BackupManager.parseAndDecryptBackup(content, password, bytes.size.toLong())
+                    BackupManager.parseBackup(content, bytes.size.toLong())
                 } catch (e: IOException) {
                     BackupResult.IoError(e.localizedMessage ?: "Could not read backup file.")
                 } catch (e: Exception) {
@@ -205,9 +215,9 @@ class BackupViewModel : ViewModel() {
                         )
                     }
                 }
-                is BackupResult.WrongPasswordOrDamaged -> {
+                is BackupResult.PasswordProtected -> {
                     isBusy = false
-                    setError("Wrong backup password or damaged backup file.")
+                    setError("This older backup is password-protected and can't be restored with password-free restore.")
                 }
                 is BackupResult.NotABackup -> {
                     isBusy = false
@@ -243,47 +253,85 @@ class BackupViewModel : ViewModel() {
         clearStatus()
 
         viewModelScope.launch {
-            val appliedCounts: BackupCounts? = withContext(Dispatchers.IO) {
+            val restoreResult: Pair<BackupCounts, Int>? = withContext(Dispatchers.IO) {
+                var tempSnapshotFile: File? = null
                 try {
                     val currentSettings = readAppSettings(prefs)
                     val snapshotJson = dbHelper.exportV2PayloadJson(currentSettings)
                     val snapshotFile = File(context.filesDir, SAFETY_SNAPSHOT_FILENAME)
-                    snapshotFile.writeText(snapshotJson, Charsets.UTF_8)
-                    val restoreTime = System.currentTimeMillis()
-                    prefs.edit().putLong(PREF_LAST_RESTORE_TIME, restoreTime).apply()
+                    val tempFile = File(context.filesDir, "$SAFETY_SNAPSHOT_FILENAME.tmp")
+                    tempSnapshotFile = tempFile
+                    tempFile.writeText(snapshotJson, Charsets.UTF_8)
 
-                    when (mode) {
+                    val result = when (mode) {
                         RestoreMode.MERGE -> {
                             dbHelper.mergeFromValidatedPayload(
                                 payload = confirmation.payload,
                                 restoreLegacyProfileIfMissing = true
-                            )
+                            )?.let { it to 0 }
                         }
                         RestoreMode.REPLACE_ALL -> {
-                            val ok = dbHelper.restoreFromValidatedPayload(
+                            val duplicatesSkipped = dbHelper.restoreFromValidatedPayload(
                                 payload = confirmation.payload,
                                 restoreLegacyProfileIfMissing = true
                             )
-                            if (ok) {
+                            if (duplicatesSkipped != null) {
                                 applyAppSettings(prefs, confirmation.payload.appSettings)
-                                confirmation.backupCounts
+                                confirmation.backupCounts to duplicatesSkipped
                             } else {
                                 null
                             }
                         }
                     }
+                    if (result == null) {
+                        tempFile.delete()
+                        return@withContext null
+                    }
+
+                    try {
+                        Files.move(
+                            tempFile.toPath(),
+                            snapshotFile.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING,
+                            StandardCopyOption.ATOMIC_MOVE
+                        )
+                    } catch (e: Exception) {
+                        val snapshotPayload = BackupManager.validatePayloadJson(snapshotJson, version = 2)
+                        if (snapshotPayload != null) {
+                            dbHelper.restoreFromValidatedPayload(snapshotPayload, restoreLegacyProfileIfMissing = false)
+                            applyAppSettings(prefs, currentSettings)
+                        }
+                        throw e
+                    }
+                    prefs.edit().putLong(PREF_LAST_RESTORE_TIME, System.currentTimeMillis()).apply()
+                    result
                 } catch (_: Exception) {
+                    tempSnapshotFile?.delete()
                     null
                 }
             }
 
-            refreshSnapshotState(context)
+            refreshSnapshotState(context, prefs)
             isBusy = false
-            if (appliedCounts != null) {
-                statusMessage = if (mode == RestoreMode.MERGE) {
-                    "Merged ${appliedCounts.transactions} new transactions, ${appliedCounts.categories} categories, ${appliedCounts.recurringBills} bills (existing data kept)."
+            if (restoreResult != null) {
+                val (appliedCounts, duplicatesSkipped) = restoreResult
+                val showLegacyWarning = confirmation.payload.version == 1 &&
+                    !prefs.getBoolean(PREF_LEGACY_V1_WARNING_SHOWN, false)
+                val skippedMessage = if (duplicatesSkipped > 0) {
+                    " $duplicatesSkipped duplicate transactions skipped."
                 } else {
-                    "Replaced data with ${appliedCounts.transactions} transactions, ${appliedCounts.categories} categories, ${appliedCounts.recurringBills} bills."
+                    ""
+                }
+                val legacyWarning = if (showLegacyWarning) {
+                    prefs.edit().putBoolean(PREF_LEGACY_V1_WARNING_SHOWN, true).apply()
+                    " This is an old backup format with weak protection. Create a new backup after restoring."
+                } else {
+                    ""
+                }
+                statusMessage = if (mode == RestoreMode.MERGE) {
+                    "Merged ${appliedCounts.transactions} new transactions, ${appliedCounts.categories} categories, ${appliedCounts.recurringBills} bills (existing data kept).$skippedMessage$legacyWarning"
+                } else {
+                    "Replaced data with ${appliedCounts.transactions} transactions, ${appliedCounts.categories} categories, ${appliedCounts.recurringBills} bills.$skippedMessage$legacyWarning"
                 }
                 statusIsError = false
                 onApplied(confirmation.payload)
@@ -327,7 +375,7 @@ class BackupViewModel : ViewModel() {
                 }
             }
 
-            refreshSnapshotState(context)
+            refreshSnapshotState(context, prefs)
             isBusy = false
             if (restored) {
                 statusMessage = "Undid last restore and recovered previous data."

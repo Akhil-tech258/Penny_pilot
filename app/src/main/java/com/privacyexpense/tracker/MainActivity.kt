@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -72,6 +73,9 @@ import com.privacyexpense.tracker.ui.screens.RecurringBillsScreen
 import com.privacyexpense.tracker.ui.screens.WelcomeScreen
 import com.privacyexpense.tracker.ui.theme.PrivacyExpenseTrackerTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.util.Date
@@ -100,6 +104,15 @@ fun AppNavState.navDepth(): Int = when (this) {
     AppNavState.BACKUP -> 4
     AppNavState.SETTINGS -> 4
 }
+
+private data class AppDataSnapshot(
+    val pending: List<Transaction>,
+    val saved: List<Transaction>,
+    val deleted: List<Transaction>,
+    val categories: List<Category>,
+    val recurringBills: List<RecurringBill>,
+    val blockedPatterns: List<String>
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -197,6 +210,7 @@ fun ExpenseTrackerRootApp(
     onConsumeManualAddText: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("expense_tracker_session", Context.MODE_PRIVATE) }
     var currentScreen by remember { mutableStateOf(AppNavState.SPLASH) }
     var currentProfile by remember { mutableStateOf<LocalProfile?>(null) }
@@ -208,27 +222,41 @@ fun ExpenseTrackerRootApp(
     val deletedList = remember { mutableStateListOf<Transaction>() }
     val categoriesList = remember { mutableStateListOf<Category>() }
     val recurringBillsList = remember { mutableStateListOf<RecurringBill>() }
+    val blockedPatternsList = remember { mutableStateListOf<String>() }
 
-    fun refreshData() {
+    suspend fun refreshData() {
+        val snapshot = withContext(Dispatchers.IO) {
+            AppDataSnapshot(
+                pending = dbHelper.getPendingTransactions(),
+                saved = dbHelper.getSavedTransactions(),
+                deleted = dbHelper.getDeletedTransactions(),
+                categories = dbHelper.getCategories(),
+                recurringBills = dbHelper.getRecurringBills(),
+                blockedPatterns = dbHelper.getFakePatterns()
+            )
+        }
         pendingList.clear()
-        pendingList.addAll(dbHelper.getPendingTransactions())
+        pendingList.addAll(snapshot.pending)
 
         savedList.clear()
-        savedList.addAll(dbHelper.getSavedTransactions())
+        savedList.addAll(snapshot.saved)
 
         deletedList.clear()
-        deletedList.addAll(dbHelper.getDeletedTransactions())
+        deletedList.addAll(snapshot.deleted)
 
         categoriesList.clear()
-        categoriesList.addAll(dbHelper.getCategories())
+        categoriesList.addAll(snapshot.categories)
 
         recurringBillsList.clear()
-        recurringBillsList.addAll(dbHelper.getRecurringBills())
+        recurringBillsList.addAll(snapshot.recurringBills)
+
+        blockedPatternsList.clear()
+        blockedPatternsList.addAll(snapshot.blockedPatterns)
     }
 
-    fun proceedFromSplash() {
+    suspend fun proceedFromSplash() {
         if (currentScreen != AppNavState.SPLASH) return
-        val profile = dbHelper.getProfile()
+        val profile = withContext(Dispatchers.IO) { dbHelper.getProfile() }
         val isLoggedIn = prefs.getBoolean("is_logged_in", false)
         val appLockEnabled = prefs.getBoolean("app_lock_enabled", true)
         if (profile == null) {
@@ -256,18 +284,21 @@ fun ExpenseTrackerRootApp(
                     val bgAt = lastBackgroundedAt
                     lastBackgroundedAt = 0L
                     if (bgAt > 0L && System.currentTimeMillis() - bgAt > 30_000L) {
-                        val appLockEnabled = prefs.getBoolean("app_lock_enabled", true)
-                        val profile = dbHelper.getProfile()
-                        if (appLockEnabled && profile != null && currentScreen !in setOf(
-                                AppNavState.SPLASH,
-                                AppNavState.WELCOME,
-                                AppNavState.CREATE_PROFILE,
-                                AppNavState.LOGIN
-                            )
-                        ) {
-                            currentProfile = profile
-                            prefs.edit().putBoolean("is_logged_in", false).apply()
-                            currentScreen = AppNavState.LOGIN
+                        coroutineScope.launch {
+                            val profile = withContext(Dispatchers.IO) { dbHelper.getProfile() }
+                            if (prefs.getBoolean("app_lock_enabled", true) &&
+                                profile != null &&
+                                currentScreen !in setOf(
+                                    AppNavState.SPLASH,
+                                    AppNavState.WELCOME,
+                                    AppNavState.CREATE_PROFILE,
+                                    AppNavState.LOGIN
+                                )
+                            ) {
+                                currentProfile = profile
+                                prefs.edit().putBoolean("is_logged_in", false).apply()
+                                currentScreen = AppNavState.LOGIN
+                            }
                         }
                     }
                 }
@@ -293,8 +324,6 @@ fun ExpenseTrackerRootApp(
     ) { uri: Uri? ->
         if (uri != null) {
             backupViewModel.exportBackupToUri(context, uri, dbHelper, prefs)
-        } else {
-            backupViewModel.clearPendingPassword()
         }
     }
 
@@ -303,8 +332,6 @@ fun ExpenseTrackerRootApp(
     ) { uri: Uri? ->
         if (uri != null) {
             backupViewModel.prepareRestoreFromUri(context, uri, dbHelper)
-        } else {
-            backupViewModel.clearPendingPassword()
         }
     }
 
@@ -315,7 +342,7 @@ fun ExpenseTrackerRootApp(
             }
         }
         refreshData()
-        backupViewModel.refreshSnapshotState(context)
+        backupViewModel.refreshSnapshotState(context, prefs)
         delay(1300L)
         proceedFromSplash()
     }
@@ -360,19 +387,18 @@ fun ExpenseTrackerRootApp(
         when (screen) {
             AppNavState.SPLASH -> {
                 OpeningSplashScreen(
-                    onSplashFinished = { proceedFromSplash() }
-                )
+                        onSplashFinished = { coroutineScope.launch { proceedFromSplash() } }
+                    )
             }
 
             AppNavState.WELCOME -> {
-                val existingProfile = remember(currentScreen) { dbHelper.getProfile() }
                 WelcomeScreen(
                     onCreateProfileClick = {
                         prefilledProfileName = ""
                         currentScreen = AppNavState.CREATE_PROFILE
                     },
                     onLoginClick = {
-                        val profile = dbHelper.getProfile()
+                        val profile = currentProfile
                         if (profile != null) {
                             currentProfile = profile
                             currentScreen = AppNavState.LOGIN
@@ -381,14 +407,13 @@ fun ExpenseTrackerRootApp(
                             currentScreen = AppNavState.CREATE_PROFILE
                         }
                     },
-                    onRestoreBackupClick = { password ->
-                        backupViewModel.setPendingPassword(password)
+                    onRestoreBackupClick = {
                         backupViewModel.clearStatus()
                         importBackupLauncher.launch(arrayOf("*/*"))
                     },
-                    hasExistingProfile = existingProfile != null,
+                    hasExistingProfile = currentProfile != null,
                     onVerifyExistingProfilePassword = { entered ->
-                        val p = dbHelper.getProfile()
+                        val p = currentProfile
                         p != null && CryptoManager.verifyPassword(entered, p.passwordSalt, p.passwordHash)
                     },
                     isBusy = backupViewModel.isBusy,
@@ -404,11 +429,13 @@ fun ExpenseTrackerRootApp(
                         val salt = CryptoManager.generateSalt()
                         val hash = CryptoManager.hashPassword(password, salt)
                         val profile = LocalProfile(displayName = name, passwordSalt = salt, passwordHash = hash)
-                        dbHelper.saveProfile(profile)
-                        currentProfile = profile
-                        prefilledProfileName = ""
-                        prefs.edit().putBoolean("is_logged_in", true).apply()
-                        currentScreen = AppNavState.HOME
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.saveProfile(profile) }
+                            currentProfile = profile
+                            prefilledProfileName = ""
+                            prefs.edit().putBoolean("is_logged_in", true).apply()
+                            currentScreen = AppNavState.HOME
+                        }
                     },
                     onBack = { currentScreen = AppNavState.WELCOME }
                 )
@@ -418,7 +445,7 @@ fun ExpenseTrackerRootApp(
                 LoginScreen(
                     profileName = currentProfile?.displayName ?: "User",
                     onLogin = { enteredPass ->
-                        val p = currentProfile ?: dbHelper.getProfile()
+                        val p = currentProfile
                         if (p != null && CryptoManager.verifyPassword(enteredPass, p.passwordSalt, p.passwordHash)) {
                             currentProfile = p
                             prefs.edit().putBoolean("is_logged_in", true).apply()
@@ -430,33 +457,47 @@ fun ExpenseTrackerRootApp(
                     },
                     onBack = { currentScreen = AppNavState.WELCOME },
                     onResetProfileClick = {
-                        dbHelper.wipeAllData()
-                        prefs.edit().clear().apply()
-                        java.io.File(context.filesDir, BackupViewModel.SAFETY_SNAPSHOT_FILENAME).delete()
-                        backupViewModel.refreshSnapshotState(context)
-                        backupViewModel.clearStatus()
-                        refreshData()
-                        currentProfile = null
-                        currentScreen = AppNavState.WELCOME
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.wipeAllData() }
+                            prefs.edit().clear().apply()
+                            java.io.File(context.filesDir, BackupViewModel.SAFETY_SNAPSHOT_FILENAME).delete()
+                            backupViewModel.refreshSnapshotState(context, prefs)
+                            backupViewModel.clearStatus()
+                            refreshData()
+                            currentProfile = null
+                            currentScreen = AppNavState.WELCOME
+                        }
                     }
                 )
             }
 
             AppNavState.HOME -> {
+                val lastBackupTime = prefs.getLong(BackupViewModel.PREF_LAST_BACKUP_TIME, 0L)
+                val transactionCount = pendingList.size + savedList.size + deletedList.size
+                val backupReminderDue = BackupViewModel.shouldShowBackupReminder(
+                    lastBackupTime = lastBackupTime,
+                    transactionCount = transactionCount,
+                    now = System.currentTimeMillis()
+                )
                 SignatureSplitHomeScreen(
                     userName = currentProfile?.displayName ?: "Akhil",
                     pendingCount = pendingList.size,
+                    showBackupReminder = backupReminderDue,
                     onNavigateToTransactions = {
-                        refreshData()
-                        currentScreen = AppNavState.TRANSACTIONS
+                        coroutineScope.launch {
+                            refreshData()
+                            currentScreen = AppNavState.TRANSACTIONS
+                        }
                     },
                     onNavigateToRecurringBills = {
-                        refreshData()
-                        currentScreen = AppNavState.RECURRING_BILLS
+                        coroutineScope.launch {
+                            refreshData()
+                            currentScreen = AppNavState.RECURRING_BILLS
+                        }
                     },
                     onNavigateToBackup = {
                         backupViewModel.clearStatus()
-                        backupViewModel.refreshSnapshotState(context)
+                        backupViewModel.refreshSnapshotState(context, prefs)
                         currentScreen = AppNavState.BACKUP
                     },
                     onNavigateToSettings = { currentScreen = AppNavState.SETTINGS },
@@ -483,12 +524,16 @@ fun ExpenseTrackerRootApp(
                     bills = recurringBillsList,
                     paidBillTitlesThisMonth = paidThisMonth,
                     onAddBill = { newBill ->
-                        dbHelper.addRecurringBill(newBill)
-                        refreshData()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.addRecurringBill(newBill) }
+                            refreshData()
+                        }
                     },
                     onDeleteBill = { id ->
-                        dbHelper.deleteRecurringBill(id)
-                        refreshData()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.deleteRecurringBill(id) }
+                            refreshData()
+                        }
                     },
                     onMarkAsPaid = { bill ->
                         if (bill.title in paidThisMonth) {
@@ -504,14 +549,18 @@ fun ExpenseTrackerRootApp(
                                 transactionTime = System.currentTimeMillis(),
                                 detectedTime = System.currentTimeMillis()
                             )
-                            dbHelper.insertTransaction(tx)
-                            refreshData()
-                            Toast.makeText(context, "✓ Logged ₹${bill.amount} for ${bill.title}", Toast.LENGTH_SHORT).show()
+                            coroutineScope.launch {
+                                withContext(Dispatchers.IO) { dbHelper.insertTransaction(tx) }
+                                refreshData()
+                                Toast.makeText(context, "✓ Logged ₹${bill.amount} for ${bill.title}", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
                     onBack = {
-                        refreshData()
-                        currentScreen = AppNavState.HOME
+                        coroutineScope.launch {
+                            refreshData()
+                            currentScreen = AppNavState.HOME
+                        }
                     }
                 )
             }
@@ -525,49 +574,69 @@ fun ExpenseTrackerRootApp(
                     initialAddNote = pendingManualAddText,
                     onConsumeInitialAddNote = onConsumeManualAddText,
                     onCategorizeTransaction = { txId, catId, catName ->
-                        dbHelper.updateTransactionCategory(txId, catId, catName)
-                        refreshData()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.updateTransactionCategory(txId, catId, catName) }
+                            refreshData()
+                        }
                     },
                     onDeleteTransaction = { txId ->
-                        dbHelper.softDeleteTransaction(txId)
-                        refreshData()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.softDeleteTransaction(txId) }
+                            refreshData()
+                        }
                     },
                     onRestoreDeletedTransaction = { txId ->
-                        dbHelper.restoreDeletedTransaction(txId)
-                        refreshData()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.restoreDeletedTransaction(txId) }
+                            refreshData()
+                        }
                     },
                     onMarkAsFake = { tx ->
                         val templateSource = "${tx.sourceApp} ${tx.description}".trim()
-                        if (templateSource.isNotBlank() && tx.description.isNotBlank()) {
-                            val tpl = TransactionDetectionEngine.normalizeTemplateForBlock(templateSource)
-                            dbHelper.addFakePattern(tpl)
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) {
+                                if (templateSource.isNotBlank() && tx.description.isNotBlank()) {
+                                    val tpl = TransactionDetectionEngine.normalizeTemplateForBlock(templateSource)
+                                    dbHelper.addFakePattern(tpl)
+                                }
+                                dbHelper.softDeleteTransaction(tx.id)
+                            }
+                            refreshData()
                         }
-                        dbHelper.softDeleteTransaction(tx.id)
-                        refreshData()
                     },
                     onAlreadyCategorized = { txId ->
-                        dbHelper.softDeleteTransaction(txId)
-                        refreshData()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.softDeleteTransaction(txId) }
+                            refreshData()
+                        }
                     },
                     onUpdateTransaction = { updatedTx ->
-                        dbHelper.updateTransaction(updatedTx)
-                        refreshData()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.updateTransaction(updatedTx) }
+                            refreshData()
+                        }
                     },
                     onSwitchTransactionType = { txId ->
-                        val updated = dbHelper.switchTransactionType(txId)
-                        if (updated != null) {
-                            refreshData()
-                            val label = if (updated.type == TransactionType.CREDIT) "RECEIVED / CREDITED" else "PAID / DEBITED"
-                            Toast.makeText(context, "Switched to $label", Toast.LENGTH_SHORT).show()
+                        coroutineScope.launch {
+                            val updated = withContext(Dispatchers.IO) { dbHelper.switchTransactionType(txId) }
+                            if (updated != null) {
+                                refreshData()
+                                val label = if (updated.type == TransactionType.CREDIT) "RECEIVED / CREDITED" else "PAID / DEBITED"
+                                Toast.makeText(context, "Switched to $label", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
                     onAddManualTransaction = { tx ->
-                        dbHelper.insertTransaction(tx)
-                        refreshData()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.insertTransaction(tx) }
+                            refreshData()
+                        }
                     },
                     onBackToHome = {
-                        refreshData()
-                        currentScreen = AppNavState.HOME
+                        coroutineScope.launch {
+                            refreshData()
+                            currentScreen = AppNavState.HOME
+                        }
                     }
                 )
             }
@@ -581,26 +650,26 @@ fun ExpenseTrackerRootApp(
                 }
                 BackupScreen(
                     onBack = { currentScreen = AppNavState.HOME },
-                    onCreateBackupClick = { password ->
-                        backupViewModel.setPendingPassword(password)
+                    onCreateBackupClick = {
                         backupViewModel.clearStatus()
                         val defaultName = "pennypilot-${LocalDate.now()}.ppbackup"
                         exportBackupLauncher.launch(defaultName)
                     },
-                    onRestoreBackupClick = { password ->
-                        backupViewModel.setPendingPassword(password)
+                    onRestoreBackupClick = {
                         backupViewModel.clearStatus()
                         importBackupLauncher.launch(arrayOf("*/*"))
                     },
                     onClearAllDataClick = {
-                        dbHelper.clearAllTransactions()
-                        refreshData()
-                        backupViewModel.clearStatus()
-                        Toast.makeText(context, "All transactions deleted from database.", Toast.LENGTH_SHORT).show()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.clearAllTransactions() }
+                            refreshData()
+                            backupViewModel.clearStatus()
+                            Toast.makeText(context, "All transactions deleted from database.", Toast.LENGTH_SHORT).show()
+                        }
                     },
                     onUndoLastRestoreClick = {
                         backupViewModel.undoLastRestore(context, dbHelper, prefs) {
-                            refreshData()
+                            coroutineScope.launch { refreshData() }
                         }
                     },
                     hasSafetySnapshot = backupViewModel.hasSafetySnapshot,
@@ -615,27 +684,32 @@ fun ExpenseTrackerRootApp(
                 var monitoredPackagesState by remember {
                     mutableStateOf(NotificationSourceAllowlist.getMonitoredPackages(prefs).toList().sorted())
                 }
-                var blockedPatternsState by remember {
-                    mutableStateOf(dbHelper.getFakePatterns())
-                }
                 SettingsScreen(
                     categories = categoriesList,
                     monitoredPackages = monitoredPackagesState,
-                    blockedPatterns = blockedPatternsState,
+                    blockedPatterns = blockedPatternsList,
                     detectionEnabledInitial = prefs.getBoolean("detection_enabled", true),
                     vibrationEnabledInitial = prefs.getBoolean("vibration_enabled", true),
                     appLockEnabledInitial = prefs.getBoolean("app_lock_enabled", true),
                     onAddCategory = { name, icon ->
-                        dbHelper.addCategory(Category(name = name, iconKey = icon, colorHex = "#F4D3A1", sortOrder = categoriesList.size))
-                        refreshData()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) {
+                                dbHelper.addCategory(Category(name = name, iconKey = icon, colorHex = "#F4D3A1", sortOrder = categoriesList.size))
+                            }
+                            refreshData()
+                        }
                     },
                     onDeleteCategory = { id ->
-                        dbHelper.deleteCategory(id)
-                        refreshData()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.deleteCategory(id) }
+                            refreshData()
+                        }
                     },
                     onToggleCategoryNotification = { id, enabled ->
-                        dbHelper.updateCategoryNotification(id, enabled)
-                        refreshData()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.updateCategoryNotification(id, enabled) }
+                            refreshData()
+                        }
                     },
                     onAddMonitoredPackage = { pkg ->
                         val updated = (monitoredPackagesState + pkg).toSet()
@@ -648,8 +722,10 @@ fun ExpenseTrackerRootApp(
                         monitoredPackagesState = updated.toList().sorted()
                     },
                     onRemoveBlockedPattern = { pattern ->
-                        dbHelper.deleteFakePattern(pattern)
-                        blockedPatternsState = dbHelper.getFakePatterns()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) { dbHelper.deleteFakePattern(pattern) }
+                            refreshData()
+                        }
                     },
                     onOpenNotificationSettings = {
                         val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
@@ -740,18 +816,17 @@ fun ExpenseTrackerRootApp(
                     enabled = canProceed,
                     onClick = {
                         backupViewModel.confirmAndApplyRestore(context, dbHelper, prefs, mode = selectedMode) { appliedPayload ->
-                            refreshData()
-                            val prof = dbHelper.getProfile()
-                            if (prof != null) {
-                                currentProfile = prof
-                                prefs.edit().putBoolean("is_logged_in", true).apply()
-                                currentScreen = AppNavState.HOME
-                            } else if (appliedPayload.version == 2) {
-                                prefilledProfileName = appliedPayload.displayName ?: ""
-                                currentScreen = AppNavState.CREATE_PROFILE
-                            } else {
-                                prefilledProfileName = ""
-                                currentScreen = AppNavState.CREATE_PROFILE
+                            coroutineScope.launch {
+                                refreshData()
+                                val prof = withContext(Dispatchers.IO) { dbHelper.getProfile() }
+                                if (prof != null) {
+                                    currentProfile = prof
+                                    prefs.edit().putBoolean("is_logged_in", true).apply()
+                                    currentScreen = AppNavState.HOME
+                                } else {
+                                    prefilledProfileName = appliedPayload.displayName ?: ""
+                                    currentScreen = AppNavState.CREATE_PROFILE
+                                }
                             }
                         }
                     }

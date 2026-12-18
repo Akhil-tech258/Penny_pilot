@@ -19,6 +19,17 @@ import com.privacyexpense.tracker.data.security.ValidatedBackupPayload
 import com.privacyexpense.tracker.service.TransactionDetectionEngine
 import java.util.concurrent.ConcurrentHashMap
 
+internal fun resolveFailedTransactionInsert(
+    insertedId: Long,
+    matchingReferenceTransaction: Transaction?
+): Pair<Boolean, Transaction>? {
+    return if (insertedId == -1L && matchingReferenceTransaction != null) {
+        false to matchingReferenceTransaction
+    } else {
+        null
+    }
+}
+
 class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
     companion object {
@@ -507,6 +518,19 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
 
             val newId = db.insert("transactions", null, transactionToContentValues(incoming))
             if (newId == -1L) {
+                if (incomingRef != null) {
+                    val existing = db.rawQuery(
+                        "SELECT $txSelectColumns FROM transactions WHERE reference_id = ? AND type = ? AND status != ? LIMIT 1",
+                        arrayOf(incomingRef, incoming.type.name, TransactionStatus.DELETED.name)
+                    ).use { cursor ->
+                        if (cursor.moveToFirst()) readTransactionCursor(cursor) else null
+                    }
+                    val duplicateResult = resolveFailedTransactionInsert(newId, existing)
+                    if (duplicateResult != null) {
+                        db.setTransactionSuccessful()
+                        return duplicateResult
+                    }
+                }
                 throw IllegalStateException("Insert failed")
             }
             if (normalizedText.isNotBlank()) {
@@ -773,8 +797,9 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
     fun restoreFromValidatedPayload(
         payload: ValidatedBackupPayload,
         restoreLegacyProfileIfMissing: Boolean = true
-    ): Boolean {
+    ): Int? {
         return try {
+            val restoreTransactions = BackupManager.deduplicateTransactionsForReplace(payload.transactions)
             val existingProfile = getProfile()
             val db = writableDatabase
             db.beginTransaction()
@@ -812,7 +837,7 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
                 }
 
                 db.delete("transactions", null, null)
-                for (t in payload.transactions) {
+                for (t in restoreTransactions.transactions) {
                     if (db.insert("transactions", null, transactionToContentValues(t)) == -1L) {
                         throw IllegalStateException("Failed to insert transaction")
                     }
@@ -844,13 +869,13 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
                 }
 
                 db.setTransactionSuccessful()
-                true
+                restoreTransactions.duplicatesSkipped
             } finally {
                 db.endTransaction()
             }
         } catch (e: Exception) {
             e.printStackTrace()
-            false
+            null
         }
     }
 
@@ -899,7 +924,13 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
                     }
                 }
 
-                for (t in plan.newTransactions) {
+                val localCategories = getCategories()
+                val remappedTransactions = BackupManager.remapTransactionCategoryIds(
+                    transactions = plan.newTransactions,
+                    backupCategories = payload.categories,
+                    localCategories = localCategories
+                )
+                for (t in remappedTransactions) {
                     if (db.insert("transactions", null, transactionToContentValues(t)) == -1L) {
                         throw IllegalStateException("Failed to merge transaction")
                     }
@@ -952,7 +983,7 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         val restored = restoreFromValidatedPayload(
             payload = snapshotPayload,
             restoreLegacyProfileIfMissing = false
-        )
+        ) != null
         if (!restored) return false
 
         if (postRestoreTransactions.isNotEmpty()) {
@@ -968,199 +999,6 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
             }
         }
         return true
-    }
-
-    // Export all local data to clean JSON for encrypted backup
-    fun exportDataAsJson(settings: org.json.JSONObject? = null): String {
-        val profile = getProfile()
-        val categories = getCategories()
-        val saved = getSavedTransactions()
-        val pending = getPendingTransactions()
-        val recurringBills = getRecurringBills()
-
-        val json = org.json.JSONObject()
-        profile?.let {
-            val profObj = org.json.JSONObject().apply {
-                put("displayName", it.displayName)
-                put("passwordSalt", it.passwordSalt)
-                put("passwordHash", it.passwordHash)
-                put("createdAt", it.createdAt)
-            }
-            json.put("profile", profObj)
-        }
-
-        val catArray = org.json.JSONArray()
-        for (c in categories) {
-            val obj = org.json.JSONObject().apply {
-                put("id", c.id)
-                put("name", c.name)
-                put("iconKey", c.iconKey)
-                put("colorHex", c.colorHex)
-                put("sortOrder", c.sortOrder)
-                put("isEnabled", c.isEnabled)
-                put("isNotificationEnabled", c.isNotificationEnabled)
-            }
-            catArray.put(obj)
-        }
-        json.put("categories", catArray)
-
-        val txArray = org.json.JSONArray()
-        val allTx = saved + pending
-        for (tx in allTx) {
-            val obj = org.json.JSONObject().apply {
-                put("amount", tx.amount)
-                put("currency", tx.currency)
-                put("type", tx.type.name)
-                put("merchant", tx.merchant)
-                put("description", tx.description)
-                put("categoryId", tx.categoryId ?: -1L)
-                put("categoryName", tx.categoryName ?: "")
-                put("sourceApp", tx.sourceApp)
-                put("sourcePackage", tx.sourcePackage)
-                put("transactionTime", tx.transactionTime)
-                put("detectedTime", tx.detectedTime)
-                put("status", tx.status.name)
-            }
-            txArray.put(obj)
-        }
-        json.put("transactions", txArray)
-
-        val billArray = org.json.JSONArray()
-        for (bill in recurringBills) {
-            val obj = org.json.JSONObject().apply {
-                put("title", bill.title)
-                put("amount", bill.amount)
-                put("dueDay", bill.dueDay)
-                put("categoryName", bill.categoryName)
-                put("isActive", bill.isActive)
-            }
-            billArray.put(obj)
-        }
-        json.put("recurringBills", billArray)
-
-        val fakeArray = org.json.JSONArray()
-        val fakeCursor = readableDatabase.rawQuery("SELECT pattern FROM fake_patterns", null)
-        fakeCursor.use {
-            while (it.moveToNext()) {
-                fakeArray.put(it.getString(0))
-            }
-        }
-        json.put("fakePatterns", fakeArray)
-
-        settings?.let { json.put("settings", it) }
-        json.put("exportedAt", System.currentTimeMillis())
-
-        return json.toString()
-    }
-
-    // Restore data from decrypted JSON
-    fun importDataFromJson(jsonStr: String): Boolean {
-        return try {
-            val json = org.json.JSONObject(jsonStr)
-            val db = writableDatabase
-            db.beginTransaction()
-            try {
-                // Restore profile if present
-                if (json.has("profile")) {
-                    val p = json.getJSONObject("profile")
-                    val profile = LocalProfile(
-                        displayName = p.getString("displayName"),
-                        passwordSalt = p.getString("passwordSalt"),
-                        passwordHash = p.getString("passwordHash"),
-                        createdAt = p.getLong("createdAt")
-                    )
-                    saveProfile(profile)
-                }
-
-                // Restore categories if present
-                if (json.has("categories")) {
-                    val catArr = json.getJSONArray("categories")
-                    db.delete("categories", null, null)
-                    for (i in 0 until catArr.length()) {
-                        val c = catArr.getJSONObject(i)
-                        val values = ContentValues().apply {
-                            put("id", c.getLong("id"))
-                            put("name", c.getString("name"))
-                            put("icon_key", c.optString("iconKey", "sparkles"))
-                            put("color_hex", c.optString("colorHex", "#F4D3A1"))
-                            put("sort_order", c.optInt("sortOrder", i))
-                            put("is_enabled", if (c.optBoolean("isEnabled", true)) 1 else 0)
-                            put("is_notification_enabled", if (c.optBoolean("isNotificationEnabled", true)) 1 else 0)
-                        }
-                        db.insert("categories", null, values)
-                    }
-                }
-
-                // Restore transactions
-                if (json.has("transactions")) {
-                    val txArr = json.getJSONArray("transactions")
-                    db.delete("transactions", null, null)
-                    for (i in 0 until txArr.length()) {
-                        val t = txArr.getJSONObject(i)
-                        val values = ContentValues().apply {
-                            put("amount", t.getDouble("amount"))
-                            put("currency", t.optString("currency", "INR"))
-                            put("type", t.optString("type", "DEBIT"))
-                            put("merchant", t.getString("merchant"))
-                            put("description", t.optString("description", ""))
-                            val cId = t.optLong("categoryId", -1L)
-                            if (cId > 0) put("category_id", cId)
-                            put("category_name", t.optString("categoryName", ""))
-                            put("source_app", t.optString("sourceApp", ""))
-                            put("source_package", t.optString("sourcePackage", ""))
-                            put("transaction_time", t.optLong("transactionTime", System.currentTimeMillis()))
-                            put("detected_time", t.optLong("detectedTime", System.currentTimeMillis()))
-                            put("status", t.optString("status", "SAVED"))
-                        }
-                        db.insert("transactions", null, values)
-                    }
-                }
-
-                if (json.has("recurringBills")) {
-                    val billArr = json.getJSONArray("recurringBills")
-                    db.delete("recurring_bills", null, null)
-                    for (i in 0 until billArr.length()) {
-                        val bill = billArr.getJSONObject(i)
-                        val values = ContentValues().apply {
-                            put("title", bill.getString("title"))
-                            put("amount", bill.getDouble("amount"))
-                            put("due_day", bill.getInt("dueDay"))
-                            put("category_name", bill.optString("categoryName", ""))
-                            put("is_active", if (bill.optBoolean("isActive", true)) 1 else 0)
-                        }
-                        db.insert("recurring_bills", null, values)
-                    }
-                }
-
-                if (json.has("fakePatterns")) {
-                    val fakeArr = json.getJSONArray("fakePatterns")
-                    db.delete("fake_patterns", null, null)
-                    for (i in 0 until fakeArr.length()) {
-                        val pattern = fakeArr.optString(i)
-                        if (pattern.isNotBlank()) {
-                            val values = ContentValues().apply {
-                                put("pattern", pattern)
-                                put("created_at", System.currentTimeMillis())
-                            }
-                            db.insertWithOnConflict(
-                                "fake_patterns",
-                                null,
-                                values,
-                                SQLiteDatabase.CONFLICT_IGNORE
-                            )
-                        }
-                    }
-                }
-
-                db.setTransactionSuccessful()
-                true
-            } finally {
-                db.endTransaction()
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            false
-        }
     }
 
     // --- Recurring Bills Operations ---

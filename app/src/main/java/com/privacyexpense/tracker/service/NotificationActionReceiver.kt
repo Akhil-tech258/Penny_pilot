@@ -3,11 +3,16 @@ package com.privacyexpense.tracker.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import com.privacyexpense.tracker.data.db.AppDatabaseHelper
+import java.util.concurrent.Executors
 
 class NotificationActionReceiver : BroadcastReceiver() {
 
     companion object {
+        private val receiverExecutor = Executors.newSingleThreadExecutor()
+
         const val ACTION_CATEGORIZE = "com.privacyexpense.tracker.ACTION_CATEGORIZE_TRANSACTION"
         const val ACTION_REPLY_NOTE = "com.privacyexpense.tracker.ACTION_REPLY_NOTE"
         const val ACTION_ALREADY_CATEGORIZED = "com.privacyexpense.tracker.ACTION_ALREADY_CATEGORIZED"
@@ -25,6 +30,17 @@ class NotificationActionReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        val pendingResult = goAsync()
+        receiverExecutor.execute {
+            try {
+                handleAction(context.applicationContext, intent)
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private fun handleAction(context: Context, intent: Intent) {
         val dbHelper = AppDatabaseHelper.getInstance(context)
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
 
@@ -42,7 +58,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 }
                 notificationManager.cancel(notificationId)
 
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                Handler(Looper.getMainLooper()).post {
                     android.widget.Toast.makeText(context, "Marked as not a payment (Moved to Recently Deleted)", android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
@@ -56,7 +72,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 }
                 notificationManager.cancel(notificationId)
 
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                Handler(Looper.getMainLooper()).post {
                     android.widget.Toast.makeText(context, "✓ Duplicate moved to Recently Deleted", android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
@@ -92,7 +108,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 if (refId.isNotBlank()) {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     clipboard.setPrimaryClip(android.content.ClipData.newPlainText("UPI Reference ID", refId))
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    Handler(Looper.getMainLooper()).post {
                         android.widget.Toast.makeText(context, "Copied Reference ID: $refId", android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }

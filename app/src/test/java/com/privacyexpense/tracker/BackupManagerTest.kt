@@ -72,24 +72,20 @@ class BackupManagerTest {
     }
 
     @Test
-    fun v2RoundTripPreservesAllDataAndOmitsPasswordSecrets() {
+    fun unencryptedBackupRoundTripPreservesAllDataAndOmitsPasswordSecrets() {
         val payloadJson = samplePayloadJson()
         assertFalse(payloadJson.contains("passwordHash"))
         assertFalse(payloadJson.contains("passwordSalt"))
 
-        val envelope = BackupManager.createV2BackupEnvelope(
-            payloadJson = payloadJson,
-            password = "MyStrongPassword123",
-            iterations = 100_000
-        )
+        val envelope = BackupManager.createBackupEnvelope(payloadJson)
 
         val envObj = JSONObject(envelope)
         assertEquals("pennypilot-backup", envObj.getString("format"))
-        assertEquals(2, envObj.getInt("version"))
-        assertEquals("PBKDF2WithHmacSHA256", envObj.getString("kdf"))
-        assertEquals(100_000, envObj.getInt("iterations"))
+        assertEquals(3, envObj.getInt("version"))
+        assertTrue(envObj.getJSONObject("payload").has("transactions"))
+        assertFalse(envObj.has("salt"))
 
-        val result = BackupManager.parseAndDecryptBackup(envelope, "MyStrongPassword123")
+        val result = BackupManager.parseBackup(envelope)
         assertTrue(result is BackupResult.Success)
         val success = result as BackupResult.Success
         assertEquals(2, success.counts.transactions)
@@ -105,51 +101,17 @@ class BackupManagerTest {
     }
 
     @Test
-    fun wrongPasswordReturnsWrongPasswordOrDamaged() {
-        val envelope = BackupManager.createV2BackupEnvelope(
-            payloadJson = samplePayloadJson(),
-            password = "CorrectPassword123",
-            iterations = 100_000
-        )
-        val result = BackupManager.parseAndDecryptBackup(envelope, "WrongPassword123")
-        assertTrue(result is BackupResult.WrongPasswordOrDamaged)
-    }
-
-    @Test
-    fun tamperedHeaderAndTamperedPayloadFail() {
-        val envelope = BackupManager.createV2BackupEnvelope(
-            payloadJson = samplePayloadJson(),
-            password = "CorrectPassword123",
-            iterations = 100_000
-        )
-
-        // Tamper header (iterations) -> AAD mismatch -> WrongPasswordOrDamaged
-        val tamperedHeader = JSONObject(envelope).apply {
-            put("iterations", 100_001)
+    fun previousPasswordProtectedBackupIsRejectedWithPasswordProtectedResult() {
+        val oldEncryptedBackup = JSONObject().apply {
+            put("format", "pennypilot-backup")
+            put("version", 2)
+            put("kdf", "PBKDF2WithHmacSHA256")
+            put("iterations", 600_000)
+            put("salt", "c2FsdA==")
+            put("iv", "aXY=")
+            put("payload", "Y2lwaGVydGV4dA==")
         }.toString()
-        assertTrue(
-            BackupManager.parseAndDecryptBackup(tamperedHeader, "CorrectPassword123")
-                is BackupResult.WrongPasswordOrDamaged
-        )
-
-        // Tamper iteration count out of bounds -> rejected
-        val outOfBoundsIter = JSONObject(envelope).apply {
-            put("iterations", 50_000)
-        }.toString()
-        assertTrue(
-            BackupManager.parseAndDecryptBackup(outOfBoundsIter, "CorrectPassword123")
-                is BackupResult.NotABackup
-        )
-
-        // Tamper payload bytes
-        val envObj = JSONObject(envelope)
-        val origPayload = envObj.getString("payload")
-        val flipped = (if (origPayload.startsWith("A")) "B" else "A") + origPayload.substring(1)
-        envObj.put("payload", flipped)
-        assertTrue(
-            BackupManager.parseAndDecryptBackup(envObj.toString(), "CorrectPassword123")
-                is BackupResult.WrongPasswordOrDamaged
-        )
+        assertTrue(BackupManager.parseBackup(oldEncryptedBackup) is BackupResult.PasswordProtected)
     }
 
     @Test
@@ -178,7 +140,7 @@ class BackupManagerTest {
             put("payload", encrypted)
         }.toString()
 
-        val result = BackupManager.parseAndDecryptBackup(v1Wrapper, "")
+        val result = BackupManager.parseBackup(v1Wrapper)
         assertTrue(result is BackupResult.Success)
         val success = result as BackupResult.Success
         assertNotNull(success.backup?.legacyProfile)
@@ -190,10 +152,10 @@ class BackupManagerTest {
     @Test
     fun plainJsonAndEmptyOrMalformedObjectsAreRejected() {
         val plainJson = samplePayloadJson()
-        assertTrue(BackupManager.parseAndDecryptBackup(plainJson, "Password123") is BackupResult.NotABackup)
-        assertTrue(BackupManager.parseAndDecryptBackup("{}", "Password123") is BackupResult.NotABackup)
-        assertTrue(BackupManager.parseAndDecryptBackup("""{"payload":"x"}""", "Password123") is BackupResult.NotABackup)
-        assertTrue(BackupManager.parseAndDecryptBackup("not json at all", "Password123") is BackupResult.NotABackup)
+        assertTrue(BackupManager.parseBackup(plainJson) is BackupResult.NotABackup)
+        assertTrue(BackupManager.parseBackup("{}") is BackupResult.NotABackup)
+        assertTrue(BackupManager.parseBackup("""{"payload":"x"}""") is BackupResult.NotABackup)
+        assertTrue(BackupManager.parseBackup("not json at all") is BackupResult.NotABackup)
     }
 
     @Test
@@ -202,12 +164,11 @@ class BackupManagerTest {
             put("version", 99)
             put("payload", "abc")
         }.toString()
-        val versionResult = BackupManager.parseAndDecryptBackup(futureBackup, "Password123")
+        val versionResult = BackupManager.parseBackup(futureBackup)
         assertTrue(versionResult is BackupResult.UnsupportedVersion)
 
-        val tooLargeResult = BackupManager.parseAndDecryptBackup(
+        val tooLargeResult = BackupManager.parseBackup(
             "{}",
-            "Password123",
             contentByteLength = BackupManager.MAX_BACKUP_BYTES + 1
         )
         assertTrue(tooLargeResult is BackupResult.TooLarge)
@@ -232,6 +193,64 @@ class BackupManagerTest {
             remove("transactions")
         }.toString()
         assertNull(BackupManager.validatePayloadJson(missingArray, 2))
+    }
+
+    @Test
+    fun mergeMapsBackupCategoryIdsByNameInsteadOfAssumingIdsMatch() {
+        val backupCategories = listOf(Category(id = 5, name = "Food"))
+        val localCategories = listOf(
+            Category(id = 5, name = "Travel"),
+            Category(id = 9, name = "Food")
+        )
+        val transaction = Transaction(
+            amount = 100.0,
+            type = TransactionType.DEBIT,
+            merchant = "Cafe",
+            categoryId = 5,
+            categoryName = "Food"
+        )
+
+        val remapped = BackupManager.remapTransactionCategoryIds(
+            transactions = listOf(transaction),
+            backupCategories = backupCategories,
+            localCategories = localCategories
+        )
+
+        assertEquals(9L, remapped.single().categoryId)
+        assertEquals("Food", remapped.single().categoryName)
+    }
+
+    @Test
+    fun replaceRestoreKeepsLatestActiveReferenceAndDeletedRows() {
+        val transactions = listOf(
+            Transaction(
+                amount = 100.0,
+                type = TransactionType.DEBIT,
+                merchant = "Old",
+                referenceId = "ref-1",
+                updatedAt = 10L
+            ),
+            Transaction(
+                amount = 120.0,
+                type = TransactionType.DEBIT,
+                merchant = "Latest",
+                referenceId = "ref-1",
+                updatedAt = 20L
+            ),
+            Transaction(
+                amount = 90.0,
+                type = TransactionType.DEBIT,
+                merchant = "Deleted",
+                referenceId = "ref-1",
+                status = TransactionStatus.DELETED,
+                updatedAt = 30L
+            )
+        )
+
+        val result = BackupManager.deduplicateTransactionsForReplace(transactions)
+
+        assertEquals(1, result.duplicatesSkipped)
+        assertEquals(listOf("Latest", "Deleted"), result.transactions.map { it.merchant })
     }
 
     @Test
