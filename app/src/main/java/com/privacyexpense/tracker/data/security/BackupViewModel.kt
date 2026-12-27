@@ -221,11 +221,11 @@ class BackupViewModel : ViewModel() {
                 }
                 is BackupResult.NotABackup -> {
                     isBusy = false
-                    setError("Selected file is not a valid Penny Pilot backup.")
+                    setError("Selected file is not a valid Penny Planer backup.")
                 }
                 is BackupResult.UnsupportedVersion -> {
                     isBusy = false
-                    setError("Unsupported backup version (${result.version}). Please update Penny Pilot.")
+                    setError("Unsupported backup version (${result.version}). Please update Penny Planer.")
                 }
                 is BackupResult.TooLarge -> {
                     isBusy = false

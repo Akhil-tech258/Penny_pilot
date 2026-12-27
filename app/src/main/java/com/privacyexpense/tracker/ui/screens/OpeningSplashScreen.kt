@@ -113,7 +113,7 @@ fun OpeningSplashScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_penny_pilot_splash),
-                    contentDescription = "Penny Pilot Logo",
+                    contentDescription = "Penny Planer Logo",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
                 )
@@ -122,7 +122,7 @@ fun OpeningSplashScreen(
             Spacer(modifier = Modifier.height(28.dp))
 
             Text(
-                text = "PENNY PILOT",
+                text = "PENNY PLANER",
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 4.sp,

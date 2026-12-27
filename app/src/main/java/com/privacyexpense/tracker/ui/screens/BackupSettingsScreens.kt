@@ -635,7 +635,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(28.dp))
 
             Text(
-                text = "Penny Pilot V1.0 • Privacy-First Expense Flight",
+                text = "Penny Planer V1.0 • Privacy-First Expense Flight",
                 fontSize = 11.sp,
                 fontStyle = FontStyle.Italic,
                 color = TextSecondary,

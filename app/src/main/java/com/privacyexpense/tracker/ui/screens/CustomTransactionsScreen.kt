@@ -249,7 +249,7 @@ fun CustomTransactionsScreen(
                                         val csv = CsvExportHelper.buildTransactionsCsv(monthFilteredSaved)
                                         val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
                                         val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                                        val csvFile = File(exportsDir, "pennypilot-transactions-$dateTag.csv")
+                                        val csvFile = File(exportsDir, "pennyplaner-transactions-$dateTag.csv")
                                         csvFile.writeText(csv, Charsets.UTF_8)
                                         val uri = FileProvider.getUriForFile(
                                             context,
@@ -258,7 +258,7 @@ fun CustomTransactionsScreen(
                                         )
                                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/csv"
-                                            putExtra(Intent.EXTRA_SUBJECT, "Penny Pilot - Transactions ($dateTag).csv")
+                                            putExtra(Intent.EXTRA_SUBJECT, "Penny Planer - Transactions ($dateTag).csv")
                                             putExtra(Intent.EXTRA_STREAM, uri)
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }

@@ -1,4 +1,4 @@
-# Penny Pilot (Privacy Expense Tracker)
+# Penny Planer (Privacy Expense Tracker)
 
 Offline-first Android expense tracker built with Kotlin, Jetpack Compose, and SQLite.
 
@@ -16,7 +16,7 @@ Offline-first Android expense tracker built with Kotlin, Jetpack Compose, and SQ
 
 - `POST_NOTIFICATIONS`: Show interactive categorization and confirmation notifications on Android 13+.
 - `BIND_NOTIFICATION_LISTENER_SERVICE` (on `TransactionNotificationListener`): Read incoming notifications from monitored UPI, SMS, and bank apps locally.
-- **No `INTERNET` permission**: Penny Pilot has zero network access; no telemetry, analytics, or cloud sync.
+- **No `INTERNET` permission**: Penny Planer has zero network access; no telemetry, analytics, or cloud sync.
 
 ## Build & Test
 

@@ -118,7 +118,7 @@ fun WelcomeScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_penny_pilot_splash),
-                        contentDescription = "Penny Pilot Emblem",
+                        contentDescription = "Penny Planer Emblem",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
                     )
@@ -127,7 +127,7 @@ fun WelcomeScreen(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 Text(
-                    text = "Penny Pilot",
+                    text = "Penny Planer",
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextBlack
