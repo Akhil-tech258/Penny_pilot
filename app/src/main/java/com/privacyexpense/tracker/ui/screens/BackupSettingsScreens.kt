@@ -337,6 +337,7 @@ fun SettingsScreen(
     onRequestNotificationPermission: () -> Unit,
     onDetectionEnabledChange: (Boolean) -> Unit,
     onVibrationEnabledChange: (Boolean) -> Unit,
+    onOpenPiggyStack: () -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -702,7 +703,26 @@ fun SettingsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
+                    .background(colors.surface)
+                    .clickable { onOpenPiggyStack() }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "Take a break", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                    Text(text = "Play Piggy Stack", fontSize = 11.sp, color = colors.textSecondary)
+                }
+                Text(text = "Play →", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.gold)
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
 
             Text(
                 text = "Penny Planer V1.0 • Privacy-First Expense Flight",

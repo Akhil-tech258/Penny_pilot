@@ -75,6 +75,8 @@ fun isThemeDark(themeMode: ThemeMode): Boolean {
 @Composable
 fun PrivacyExpenseTrackerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    systemStatusBarDark: Boolean = darkTheme,
+    systemNavBarDark: Boolean = darkTheme,
     content: @Composable () -> Unit
 ) {
     val pennyColors = if (darkTheme) DarkPennyColors else LightPennyColors
@@ -86,8 +88,8 @@ fun PrivacyExpenseTrackerTheme(
             val window = (view.context as? Activity)?.window
             if (window != null) {
                 val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = !darkTheme
-                controller.isAppearanceLightNavigationBars = !darkTheme
+                controller.isAppearanceLightStatusBars = !systemStatusBarDark
+                controller.isAppearanceLightNavigationBars = !systemNavBarDark
             }
         }
     }

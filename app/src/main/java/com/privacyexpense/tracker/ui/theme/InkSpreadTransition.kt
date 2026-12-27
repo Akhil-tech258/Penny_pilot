@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -19,16 +20,18 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -64,8 +67,8 @@ private data class InkSeeds(
                 p2 = r.nextFloat() * 6.28f,
                 p3 = r.nextFloat() * 6.28f,
                 dropletAngles = List(8) { r.nextFloat() * 2f * PI.toFloat() },
-                dropletLeads = List(8) { 0.04f + r.nextFloat() * 0.11f },
-                dropletSizes = List(8) { 0.014f + r.nextFloat() * 0.022f }
+                dropletLeads = List(8) { 0.04f + r.nextFloat() * 0.10f },
+                dropletSizes = List(8) { 0.012f + r.nextFloat() * 0.020f }
             )
         }
     }
@@ -74,55 +77,100 @@ private data class InkSeeds(
 @Composable
 fun InkSpreadTransitionContainer(
     isDarkTheme: Boolean,
-    onCommitThemeChange: () -> Unit,
+    durationMs: Int = 2000,
+    onSystemBarDarkChange: (statusBarDark: Boolean, navBarDark: Boolean) -> Unit = { _, _ -> },
     content: @Composable (triggerInkTransition: (origin: Offset, action: () -> Unit) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val captureLayer: GraphicsLayer = rememberGraphicsLayer()
 
-    var isAnimating by remember { mutableStateOf(false) }
-    var shouldCapture by remember { mutableStateOf(true) }
+    var capturedBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var originOffset by remember { mutableStateOf(Offset.Zero) }
     var seeds by remember { mutableStateOf(InkSeeds.random()) }
+    var containerWidth by remember { mutableIntStateOf(0) }
+    var containerHeight by remember { mutableIntStateOf(0) }
     val progressAnim = remember { Animatable(0f) }
+
+    val isAnimating = capturedBitmap != null
 
     val triggerTransition: (Offset, () -> Unit) -> Unit = { origin, action ->
         if (!isAnimating) {
             if (!areSystemAnimationsEnabled(context)) {
+                val targetDark = !isDarkTheme
                 action()
+                onSystemBarDarkChange(targetDark, targetDark)
             } else {
                 originOffset = origin
                 seeds = InkSeeds.random()
+                val oldDark = isDarkTheme
+                val newDark = !oldDark
                 scope.launch {
-                    // Record one clean frame of the old theme before flipping
-                    shouldCapture = true
+                    // 1. Capture the current screen with GraphicsLayer.toImageBitmap() and wait for it to finish
                     withFrameNanos { }
-                    shouldCapture = false
-                    isAnimating = true
+                    val bitmap = captureLayer.toImageBitmap()
+
+                    // 2. Show that bitmap as a full-screen overlay at progress = 0f (old theme on system bars)
                     progressAnim.snapTo(0f)
+                    onSystemBarDarkChange(oldDark, oldDark)
+                    capturedBitmap = bitmap
+
+                    // Wait one frame so the overlay bitmap is on screen before changing theme underneath
+                    withFrameNanos { }
+
+                    // 3. Only then change the theme underneath
                     action()
+
+                    // 4. Animate one progress value from 0 to 1
                     progressAnim.animateTo(
                         targetValue = 1f,
                         animationSpec = tween(
-                            durationMillis = 1400,
+                            durationMillis = durationMs,
                             easing = CubicBezierEasing(0.22f, 0.85f, 0.36f, 1.0f)
                         )
-                    )
-                    isAnimating = false
-                    shouldCapture = true
+                    ) {
+                        // Change status/nav bar colors only when the ink reaches them
+                        val w = containerWidth.toFloat().coerceAtLeast(1f)
+                        val h = containerHeight.toFloat().coerceAtLeast(1f)
+                        val cx = if (originOffset == Offset.Zero) w * 0.9f else originOffset.x
+                        val cy = if (originOffset == Offset.Zero) h * 0.1f else originOffset.y
+                        val maxCorner = maxOf(
+                            hypot(cx, cy),
+                            hypot(w - cx, cy),
+                            hypot(cx, h - cy),
+                            hypot(w - cx, h - cy)
+                        ) * 1.40f
+                        val currentR = maxCorner * value
+                        val statusReached = currentR >= cy
+                        val navReached = currentR >= (h - cy)
+                        onSystemBarDarkChange(
+                            if (statusReached) newDark else oldDark,
+                            if (navReached) newDark else oldDark
+                        )
+                    }
+
+                    // 6. Remove overlay only when path covers all four corners (progress == 1f)
+                    onSystemBarDarkChange(newDark, newDark)
+                    capturedBitmap = null
                 }
             }
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Underlying live content
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged {
+                containerWidth = it.width
+                containerHeight = it.height
+            }
+    ) {
+        // Underlying live content recorded into captureLayer when not animating
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithContent {
-                    if (shouldCapture) {
+                    if (capturedBitmap == null) {
                         captureLayer.record {
                             this@drawWithContent.drawContent()
                         }
@@ -133,8 +181,9 @@ fun InkSpreadTransitionContainer(
             content(triggerTransition)
         }
 
-        // Old screen layer masked out with BlendMode.DstOut inside the expanding liquid ink path
-        if (isAnimating) {
+        // Full-screen old bitmap overlay with BlendMode.Clear hole + matching ink edge
+        val snapshot = capturedBitmap
+        if (snapshot != null) {
             val edgeColor = if (isDarkTheme) AccentGold else Color(0xFF2B241D)
             Canvas(
                 modifier = Modifier
@@ -154,12 +203,13 @@ fun InkSpreadTransitionContainer(
                 val cx = if (originOffset == Offset.Zero) w * 0.9f else originOffset.x
                 val cy = if (originOffset == Offset.Zero) h * 0.1f else originOffset.y
 
+                // 1.40x farthest corner guarantees even inward tendrils cover all 4 corners at progress = 1f
                 val maxRadius = maxOf(
                     hypot(cx, cy),
                     hypot(w - cx, cy),
                     hypot(cx, h - cy),
                     hypot(w - cx, h - cy)
-                ) * 1.18f
+                ) * 1.40f
 
                 val p = progressAnim.value
                 val baseRadius = maxRadius * p
@@ -173,15 +223,17 @@ fun InkSpreadTransitionContainer(
                     seeds = seeds
                 )
 
-                // Draw old screen, then punch out the expanding ink region cleanly with DstOut
-                drawLayer(captureLayer)
-                drawPath(
-                    path = inkPath,
-                    color = Color.Black,
-                    blendMode = BlendMode.DstOut
-                )
+                // Draw the captured old-screen bitmap, then clear the hole using the exact same inkPath
+                drawImage(image = snapshot)
+                if (baseRadius > 0.5f) {
+                    drawPath(
+                        path = inkPath,
+                        color = Color.Transparent,
+                        blendMode = BlendMode.Clear
+                    )
+                }
 
-                // Visible liquid ink line sweeping across the screen as the theme changes behind it
+                // Draw the visible ink edge using the exact same inkPath and progress
                 if (p in 0.005f..0.985f) {
                     val fade = (1f - (p - 0.85f).coerceAtLeast(0f) / 0.15f).coerceIn(0f, 1f)
                     drawPath(
@@ -191,7 +243,7 @@ fun InkSpreadTransitionContainer(
                     )
                     drawPath(
                         path = inkPath,
-                        color = edgeColor.copy(alpha = 0.90f * fade),
+                        color = edgeColor.copy(alpha = 0.92f * fade),
                         style = Stroke(width = 4.5.dp.toPx())
                     )
                     drawPath(
@@ -215,12 +267,11 @@ private fun buildLiquidInkPath(
 ): Path {
     val path = Path()
     if (baseRadius <= 0.5f) {
-        path.addOval(androidx.compose.ui.geometry.Rect(cx - 1f, cy - 1f, cx + 1f, cy + 1f))
         return path
     }
 
     val points = 96
-    val tendrilStrength = (1f - progress * 0.45f) * 0.26f
+    val tendrilStrength = (1f - progress * 0.45f) * 0.25f
     for (i in 0 until points) {
         val angle = (i.toFloat() / points) * 2f * PI.toFloat()
         val noise = 0.50f * sin(angle * 3f + seeds.p1 + progress * 1.8f) +
@@ -243,7 +294,7 @@ private fun buildLiquidInkPath(
             if (r > 2f) {
                 val dx = cx + cos(angle) * dist
                 val dy = cy + sin(angle) * dist
-                path.addOval(androidx.compose.ui.geometry.Rect(dx - r, dy - r, dx + r, dy + r))
+                path.addOval(Rect(dx - r, dy - r, dx + r, dy + r))
             }
         }
     }

@@ -19,9 +19,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +82,8 @@ import com.privacyexpense.tracker.ui.screens.SignatureSplitHomeScreen
 import com.privacyexpense.tracker.data.model.RecurringBill
 import com.privacyexpense.tracker.ui.screens.RecurringBillsScreen
 import com.privacyexpense.tracker.ui.screens.WelcomeScreen
+import com.privacyexpense.tracker.ui.games.PiggyMiniIconButton
+import com.privacyexpense.tracker.ui.games.PiggyStackScreen
 import com.privacyexpense.tracker.ui.theme.InkSpreadTransitionContainer
 import com.privacyexpense.tracker.ui.theme.PrivacyExpenseTrackerTheme
 import com.privacyexpense.tracker.ui.theme.ThemeMode
@@ -99,7 +106,8 @@ enum class AppNavState {
     TRANSACTIONS,
     RECURRING_BILLS,
     BACKUP,
-    SETTINGS
+    SETTINGS,
+    PIGGY_STACK
 }
 
 fun AppNavState.navDepth(): Int = when (this) {
@@ -112,6 +120,7 @@ fun AppNavState.navDepth(): Int = when (this) {
     AppNavState.RECURRING_BILLS -> 4
     AppNavState.BACKUP -> 4
     AppNavState.SETTINGS -> 4
+    AppNavState.PIGGY_STACK -> 5
 }
 
 private data class AppDataSnapshot(
@@ -140,11 +149,21 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(ThemeMode.fromStorage(prefs.getString(ThemeMode.PREF_KEY, null)))
             }
             val isDark = isThemeDark(themeMode)
+            var statusBarDark by remember { mutableStateOf(isDark) }
+            var navBarDark by remember { mutableStateOf(isDark) }
 
-            PrivacyExpenseTrackerTheme(darkTheme = isDark) {
+            PrivacyExpenseTrackerTheme(
+                darkTheme = isDark,
+                systemStatusBarDark = statusBarDark,
+                systemNavBarDark = navBarDark
+            ) {
                 InkSpreadTransitionContainer(
                     isDarkTheme = isDark,
-                    onCommitThemeChange = {}
+                    durationMs = 2000,
+                    onSystemBarDarkChange = { sDark, nDark ->
+                        statusBarDark = sDark
+                        navBarDark = nDark
+                    }
                 ) { triggerInkTransition ->
                     ExpenseTrackerRootApp(
                         dbHelper = dbHelper,
@@ -244,6 +263,7 @@ fun ExpenseTrackerRootApp(
     val coroutineScope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("expense_tracker_session", Context.MODE_PRIVATE) }
     var currentScreen by remember { mutableStateOf(AppNavState.SPLASH) }
+    var piggyReturnScreen by remember { mutableStateOf(AppNavState.SETTINGS) }
     var currentProfile by remember { mutableStateOf<LocalProfile?>(null) }
     val backupViewModel: BackupViewModel = viewModel()
     var prefilledProfileName by remember { mutableStateOf("") }
@@ -362,7 +382,8 @@ fun ExpenseTrackerRootApp(
     }
 
     // Apple-style fluid spring screen transition for every phone
-    AnimatedContent(
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedContent(
         targetState = currentScreen,
         transitionSpec = {
             val isForward = targetState.navDepth() >= initialState.navDepth()
@@ -714,9 +735,41 @@ fun ExpenseTrackerRootApp(
                             Toast.LENGTH_SHORT
                         ).show()
                     },
+                    onOpenPiggyStack = {
+                        piggyReturnScreen = AppNavState.SETTINGS
+                        currentScreen = AppNavState.PIGGY_STACK
+                    },
                     onBack = { currentScreen = AppNavState.HOME }
                 )
             }
+
+            AppNavState.PIGGY_STACK -> {
+                PiggyStackScreen(
+                    vibrationEnabled = prefs.getBoolean("vibration_enabled", true),
+                    onBack = { currentScreen = piggyReturnScreen }
+                )
+            }
+        }
+    }
+
+        if (currentScreen in setOf(
+                AppNavState.HOME,
+                AppNavState.TRANSACTIONS,
+                AppNavState.RECURRING_BILLS,
+                AppNavState.BACKUP,
+                AppNavState.SETTINGS
+            )
+        ) {
+            PiggyMiniIconButton(
+                onClick = {
+                    piggyReturnScreen = currentScreen
+                    currentScreen = AppNavState.PIGGY_STACK
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 18.dp)
+            )
         }
     }
 

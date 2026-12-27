@@ -67,7 +67,7 @@ fun InkwellToggle(
         wobbleAnim.snapTo(1f)
         levelAnim.animateTo(
             targetValue = target,
-            animationSpec = tween(durationMillis = 1400, easing = CubicBezierEasing(0.22f, 0.85f, 0.36f, 1.0f))
+            animationSpec = tween(durationMillis = 2000, easing = CubicBezierEasing(0.22f, 0.85f, 0.36f, 1.0f))
         )
         wobbleAnim.animateTo(
             targetValue = 0f,
