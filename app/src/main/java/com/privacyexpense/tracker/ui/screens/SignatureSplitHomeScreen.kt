@@ -29,11 +29,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +70,7 @@ fun SignatureSplitHomeScreen(
     showBackupReminder: Boolean = false,
     isDarkTheme: Boolean = false,
     onToggleTheme: (Offset) -> Unit = {},
+    onUpdateProfileName: (String) -> Unit = {},
     onNavigateToTransactions: () -> Unit,
     onNavigateToRecurringBills: () -> Unit = {},
     onNavigateToBackup: () -> Unit,
@@ -285,6 +291,7 @@ fun SignatureSplitHomeScreen(
         ) {
             MaximizedProfileView(
                 userName = userName,
+                onUpdateProfileName = onUpdateProfileName,
                 onClose = { isProfileMaximized = false }
             )
         }
@@ -330,9 +337,13 @@ private fun NavItem(
 @Composable
 private fun MaximizedProfileView(
     userName: String,
+    onUpdateProfileName: (String) -> Unit,
     onClose: () -> Unit
 ) {
     val colors = PennyTheme.colors
+    var showEditNameDialog by remember { mutableStateOf(false) }
+    var draftName by remember(userName) { mutableStateOf(userName) }
+    var nameError by remember { mutableStateOf<String?>(null) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -434,10 +445,29 @@ private fun MaximizedProfileView(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(text = "Name", fontSize = 13.sp, color = colors.textSecondary)
-                        Text(text = userName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(text = userName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Edit",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.gold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, colors.gold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        draftName = userName
+                                        nameError = null
+                                        showEditNameDialog = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -466,5 +496,55 @@ private fun MaximizedProfileView(
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showEditNameDialog) {
+        AlertDialog(
+            onDismissRequest = { showEditNameDialog = false },
+            containerColor = colors.surface,
+            title = { Text("Edit Profile Name", color = colors.textPrimary) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = draftName,
+                        onValueChange = {
+                            draftName = it
+                            nameError = null
+                        },
+                        label = { Text("Profile Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    nameError?.let { err ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(text = err, fontSize = 11.sp, color = colors.debit)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = draftName.trim()
+                        if (trimmed.isBlank()) {
+                            nameError = "Please enter a valid name."
+                        } else {
+                            onUpdateProfileName(trimmed)
+                            showEditNameDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.peach,
+                        contentColor = colors.onPeach
+                    )
+                ) {
+                    Text("Save", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditNameDialog = false }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            }
+        )
     }
 }

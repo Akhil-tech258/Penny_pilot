@@ -269,6 +269,26 @@ class AppDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         return db.insert("local_profile", null, values) > 0
     }
 
+    fun updateProfileName(newName: String): Boolean {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return false
+        val existing = getProfile()
+        return if (existing != null) {
+            val values = ContentValues().apply {
+                put("display_name", trimmed)
+            }
+            writableDatabase.update("local_profile", values, "id = ?", arrayOf(existing.id.toString())) > 0
+        } else {
+            saveProfile(
+                LocalProfile(
+                    displayName = trimmed,
+                    passwordSalt = "",
+                    passwordHash = ""
+                )
+            )
+        }
+    }
+
     fun clearProfile() {
         val db = writableDatabase
         db.delete("local_profile", null, null)

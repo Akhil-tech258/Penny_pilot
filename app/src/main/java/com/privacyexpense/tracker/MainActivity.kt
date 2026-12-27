@@ -438,6 +438,18 @@ fun ExpenseTrackerRootApp(
                         val next = if (isDarkTheme) ThemeMode.LIGHT else ThemeMode.DARK
                         onChangeThemeMode(next, origin)
                     },
+                    onUpdateProfileName = { newName ->
+                        coroutineScope.launch {
+                            val updated = withContext(Dispatchers.IO) {
+                                val ok = dbHelper.updateProfileName(newName)
+                                if (ok) dbHelper.getProfile() else null
+                            }
+                            if (updated != null) {
+                                currentProfile = updated
+                                Toast.makeText(context, "Profile name updated", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
                     onNavigateToTransactions = {
                         coroutineScope.launch {
                             refreshData()
