@@ -1,4 +1,4 @@
-package com.privacyexpense.tracker.ui.screens
+﻿package com.privacyexpense.tracker.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -51,12 +51,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import com.privacyexpense.tracker.R
-import com.privacyexpense.tracker.ui.theme.AccentGold
-import com.privacyexpense.tracker.ui.theme.AvatarPeach
-import com.privacyexpense.tracker.ui.theme.GlowAmber
-import com.privacyexpense.tracker.ui.theme.TableBorderBlack
-import com.privacyexpense.tracker.ui.theme.TextBlack
-import com.privacyexpense.tracker.ui.theme.TextSecondary
+import com.privacyexpense.tracker.ui.theme.PennyTheme
 
 @Composable
 fun WelcomeScreen(
@@ -75,7 +70,7 @@ fun WelcomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(PennyTheme.colors.background)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -87,8 +82,8 @@ fun WelcomeScreen(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            GlowAmber.copy(alpha = 0.55f),
-                            GlowAmber.copy(alpha = 0.20f),
+                            PennyTheme.colors.glow.copy(alpha = 0.55f),
+                            PennyTheme.colors.glow.copy(alpha = 0.20f),
                             Color.Transparent
                         )
                     )
@@ -113,7 +108,7 @@ fun WelcomeScreen(
                         .size(80.dp)
                         .clip(CircleShape)
                         .background(Color(0xFFA6A6A6))
-                        .border(2.dp, TableBorderBlack, CircleShape),
+                        .border(2.dp, PennyTheme.colors.border, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
@@ -130,7 +125,7 @@ fun WelcomeScreen(
                     text = "Penny Planer",
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack
+                    color = PennyTheme.colors.textPrimary
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
@@ -138,7 +133,7 @@ fun WelcomeScreen(
                 Text(
                     text = "Personal Finance Co-Pilot",
                     fontSize = 14.sp,
-                    color = TextSecondary
+                    color = PennyTheme.colors.textSecondary
                 )
             }
 
@@ -155,7 +150,7 @@ fun WelcomeScreen(
                         .fillMaxWidth()
                         .height(52.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(AccentGold)
+                        .background(PennyTheme.colors.gold)
                         .clickable(onClick = onCreateProfileClick),
                     contentAlignment = Alignment.Center
                 ) {
@@ -163,7 +158,7 @@ fun WelcomeScreen(
                         text = "Create Profile",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TextBlack
+                        color = PennyTheme.colors.textPrimary
                     )
                 }
 
@@ -173,8 +168,8 @@ fun WelcomeScreen(
                         .fillMaxWidth()
                         .height(52.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .border(1.5.dp, TableBorderBlack, RoundedCornerShape(14.dp))
-                        .background(Color.White)
+                        .border(1.5.dp, PennyTheme.colors.border, RoundedCornerShape(14.dp))
+                        .background(PennyTheme.colors.background)
                         .clickable(onClick = onLoginClick),
                     contentAlignment = Alignment.Center
                 ) {
@@ -182,7 +177,7 @@ fun WelcomeScreen(
                         text = "Login",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = TextBlack
+                        color = PennyTheme.colors.textPrimary
                     )
                 }
 
@@ -193,7 +188,7 @@ fun WelcomeScreen(
                         .height(52.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .border(1.dp, Color.LightGray, RoundedCornerShape(14.dp))
-                        .background(Color.White)
+                        .background(PennyTheme.colors.background)
                         .clickable(enabled = !isBusy) {
                             if (hasExistingProfile) {
                                 existingProfilePassword = ""
@@ -206,12 +201,12 @@ fun WelcomeScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     if (isBusy) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = TextBlack)
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = PennyTheme.colors.textPrimary)
                     } else {
                         Text(
                             text = "Restore Backup",
                             fontSize = 14.sp,
-                            color = TextSecondary
+                            color = PennyTheme.colors.textSecondary
                         )
                     }
                 }
@@ -237,7 +232,7 @@ fun WelcomeScreen(
                 text = "Local • Secure • Private",
                 fontSize = 12.sp,
                 fontStyle = FontStyle.Italic,
-                color = TextSecondary
+                color = PennyTheme.colors.textSecondary
             )
         }
     }
@@ -304,7 +299,7 @@ fun CreateProfileScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(PennyTheme.colors.background)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -316,7 +311,7 @@ fun CreateProfileScreen(
             Text(
                 text = "← Back",
                 fontSize = 14.sp,
-                color = TextSecondary,
+                color = PennyTheme.colors.textSecondary,
                 modifier = Modifier
                     .clickable(onClick = onBack)
                     .padding(vertical = 8.dp)
@@ -328,13 +323,13 @@ fun CreateProfileScreen(
                 text = "Create Your Profile",
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
-                color = TextBlack
+                color = PennyTheme.colors.textPrimary
             )
 
             Text(
                 text = "Set up your local profile to get started",
                 fontSize = 13.sp,
-                color = TextSecondary
+                color = PennyTheme.colors.textSecondary
             )
 
             Spacer(modifier = Modifier.height(32.dp))
@@ -348,9 +343,9 @@ fun CreateProfileScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = TableBorderBlack,
+                    focusedBorderColor = PennyTheme.colors.border,
                     unfocusedBorderColor = Color.LightGray,
-                    focusedLabelColor = TableBorderBlack
+                    focusedLabelColor = PennyTheme.colors.border
                 )
             )
 
@@ -367,9 +362,9 @@ fun CreateProfileScreen(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = TableBorderBlack,
+                    focusedBorderColor = PennyTheme.colors.border,
                     unfocusedBorderColor = Color.LightGray,
-                    focusedLabelColor = TableBorderBlack
+                    focusedLabelColor = PennyTheme.colors.border
                 )
             )
 
@@ -386,9 +381,9 @@ fun CreateProfileScreen(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = TableBorderBlack,
+                    focusedBorderColor = PennyTheme.colors.border,
                     unfocusedBorderColor = Color.LightGray,
-                    focusedLabelColor = TableBorderBlack
+                    focusedLabelColor = PennyTheme.colors.border
                 )
             )
 
@@ -405,7 +400,7 @@ fun CreateProfileScreen(
                     .fillMaxWidth()
                     .height(52.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(TableBorderBlack)
+                    .background(PennyTheme.colors.border)
                     .clickable {
                         if (name.isBlank()) {
                             errorMessage = "Please enter your name"
@@ -433,7 +428,7 @@ fun CreateProfileScreen(
                 text = "Your data is saved locally on this device.",
                 fontSize = 11.sp,
                 fontStyle = FontStyle.Italic,
-                color = TextSecondary,
+                color = PennyTheme.colors.textSecondary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -458,7 +453,7 @@ fun LoginScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(PennyTheme.colors.background)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -470,7 +465,7 @@ fun LoginScreen(
             Text(
                 text = "← Back",
                 fontSize = 14.sp,
-                color = TextSecondary,
+                color = PennyTheme.colors.textSecondary,
                 modifier = Modifier
                     .clickable(onClick = onBack)
                     .padding(vertical = 8.dp)
@@ -482,13 +477,13 @@ fun LoginScreen(
                 text = "Welcome Back",
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
-                color = TextBlack
+                color = PennyTheme.colors.textPrimary
             )
 
             Text(
                 text = "Please login to continue",
                 fontSize = 13.sp,
-                color = TextSecondary
+                color = PennyTheme.colors.textSecondary
             )
 
             Spacer(modifier = Modifier.height(36.dp))
@@ -498,7 +493,7 @@ fun LoginScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.5.dp, Color.LightGray.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
-                    .background(Color(0xFFFAFAFA))
+                    .background(PennyTheme.colors.surface)
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -506,22 +501,22 @@ fun LoginScreen(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(AvatarPeach),
+                        .background(PennyTheme.colors.peach),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = profileName.take(1).uppercase(),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TextBlack
+                        color = PennyTheme.colors.textPrimary
                     )
                 }
 
                 Spacer(modifier = Modifier.width(14.dp))
 
                 Column {
-                    Text(text = profileName, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextBlack)
-                    Text(text = "Local Profile", fontSize = 11.sp, color = TextSecondary)
+                    Text(text = profileName, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = PennyTheme.colors.textPrimary)
+                    Text(text = "Local Profile", fontSize = 11.sp, color = PennyTheme.colors.textSecondary)
                 }
             }
 
@@ -540,9 +535,9 @@ fun LoginScreen(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = TableBorderBlack,
+                    focusedBorderColor = PennyTheme.colors.border,
                     unfocusedBorderColor = Color.LightGray,
-                    focusedLabelColor = TableBorderBlack
+                    focusedLabelColor = PennyTheme.colors.border
                 )
             )
 
@@ -558,7 +553,7 @@ fun LoginScreen(
                     .fillMaxWidth()
                     .height(52.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(TableBorderBlack)
+                    .background(PennyTheme.colors.border)
                     .clickable {
                         val success = onLogin(password)
                         if (!success) {
@@ -591,7 +586,7 @@ fun LoginScreen(
             ) {
                 Text(
                     text = "Switch or Reset Profile",
-                    color = TextSecondary,
+                    color = PennyTheme.colors.textSecondary,
                     fontWeight = FontWeight.Medium,
                     fontSize = 13.sp
                 )

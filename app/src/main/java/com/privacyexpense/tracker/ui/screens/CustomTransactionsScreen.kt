@@ -1,4 +1,4 @@
-package com.privacyexpense.tracker.ui.screens
+﻿package com.privacyexpense.tracker.ui.screens
 
 import java.util.Locale
 import androidx.activity.compose.BackHandler
@@ -75,18 +75,13 @@ import com.privacyexpense.tracker.data.model.Category
 import com.privacyexpense.tracker.data.model.Transaction
 import com.privacyexpense.tracker.data.model.TransactionStatus
 import com.privacyexpense.tracker.data.model.TransactionType
-import com.privacyexpense.tracker.ui.theme.AccentGold
-import com.privacyexpense.tracker.ui.theme.AvatarPeach
+import com.privacyexpense.tracker.ui.theme.PennyTheme
 import com.privacyexpense.tracker.ui.theme.CatClothes
 import com.privacyexpense.tracker.ui.theme.CatCollege
 import com.privacyexpense.tracker.ui.theme.CatFood
 import com.privacyexpense.tracker.ui.theme.CatGroceries
 import com.privacyexpense.tracker.ui.theme.CatOthers
 import com.privacyexpense.tracker.ui.theme.CatTravel
-import com.privacyexpense.tracker.ui.theme.GlowAmber
-import com.privacyexpense.tracker.ui.theme.TableBorderBlack
-import com.privacyexpense.tracker.ui.theme.TextBlack
-import com.privacyexpense.tracker.ui.theme.TextSecondary
 
 @Composable
 fun CustomTransactionsScreen(
@@ -192,7 +187,7 @@ fun CustomTransactionsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(PennyTheme.colors.background)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -204,8 +199,8 @@ fun CustomTransactionsScreen(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            GlowAmber.copy(alpha = 0.50f),
-                            GlowAmber.copy(alpha = 0.18f),
+                            PennyTheme.colors.glow.copy(alpha = 0.50f),
+                            PennyTheme.colors.glow.copy(alpha = 0.18f),
                             Color.Transparent
                         )
                     )
@@ -231,7 +226,7 @@ fun CustomTransactionsScreen(
                     fontSize = 14.sp,
                     fontStyle = FontStyle.Italic,
                     fontWeight = FontWeight.Medium,
-                    color = TextBlack,
+                    color = PennyTheme.colors.textPrimary,
                     modifier = Modifier.clickable(onClick = onBackToHome)
                 )
 
@@ -274,7 +269,7 @@ fun CustomTransactionsScreen(
                             text = "Export చరిత్ర",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = TextBlack
+                            color = PennyTheme.colors.textPrimary
                         )
                     }
 
@@ -282,7 +277,7 @@ fun CustomTransactionsScreen(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, TableBorderBlack, RoundedCornerShape(8.dp))
+                            .border(1.dp, PennyTheme.colors.border, RoundedCornerShape(8.dp))
                             .clickable { isAddingManualTransaction = true }
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
@@ -290,7 +285,7 @@ fun CustomTransactionsScreen(
                             text = "+ Add",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = TextBlack
+                            color = PennyTheme.colors.textPrimary
                         )
                     }
                 }
@@ -304,7 +299,7 @@ fun CustomTransactionsScreen(
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Black,
                 letterSpacing = 2.sp,
-                color = TextBlack,
+                color = PennyTheme.colors.textPrimary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -315,9 +310,9 @@ fun CustomTransactionsScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(14.dp)),
+                    .border(1.dp, PennyTheme.colors.borderSubtle, RoundedCornerShape(14.dp)),
                 shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFFAFAFA))
+                colors = CardDefaults.cardColors(containerColor = PennyTheme.colors.surface)
             ) {
                 Row(
                     modifier = Modifier
@@ -331,13 +326,13 @@ fun CustomTransactionsScreen(
                             text = "Total Spent",
                             fontSize = 11.sp,
                             fontStyle = FontStyle.Italic,
-                            color = TextSecondary
+                            color = PennyTheme.colors.textSecondary
                         )
                         Text(
                             text = "₹${formatAmount(totalSpent)}",
                             fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
-                            color = TextBlack
+                            color = PennyTheme.colors.textPrimary
                         )
                     }
 
@@ -346,7 +341,7 @@ fun CustomTransactionsScreen(
                             text = "Total Received",
                             fontSize = 11.sp,
                             fontStyle = FontStyle.Italic,
-                            color = TextSecondary
+                            color = PennyTheme.colors.textSecondary
                         )
                         Text(
                             text = "+₹${formatAmount(totalCredited)}",
@@ -371,7 +366,7 @@ fun CustomTransactionsScreen(
                     fontSize = 15.sp,
                     fontStyle = FontStyle.Italic,
                     fontWeight = FontWeight.SemiBold,
-                    color = TextBlack
+                    color = PennyTheme.colors.textPrimary
                 )
 
                 if (pendingTransactions.isNotEmpty()) {
@@ -389,7 +384,7 @@ fun CustomTransactionsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(10.dp))
+                        .border(1.dp, PennyTheme.colors.borderSubtle, RoundedCornerShape(10.dp))
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -397,7 +392,7 @@ fun CustomTransactionsScreen(
                         text = "No pending transactions. All caught up!",
                         fontSize = 11.sp,
                         fontStyle = FontStyle.Italic,
-                        color = TextSecondary
+                        color = PennyTheme.colors.textSecondary
                     )
                 }
             } else {
@@ -422,7 +417,7 @@ fun CustomTransactionsScreen(
                 text = "Last Transactions",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = TextBlack,
+                color = PennyTheme.colors.textPrimary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -433,13 +428,13 @@ fun CustomTransactionsScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search merchant or reason...", fontSize = 12.sp, color = TextSecondary) },
+                placeholder = { Text("Search merchant or reason...", fontSize = 12.sp, color = PennyTheme.colors.textSecondary) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = TableBorderBlack,
+                    focusedBorderColor = PennyTheme.colors.border,
                     unfocusedBorderColor = Color.LightGray.copy(alpha = 0.8f)
                 ),
                 shape = RoundedCornerShape(8.dp)
@@ -469,24 +464,24 @@ fun CustomTransactionsScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(12.dp)),
+                        .border(1.dp, PennyTheme.colors.borderSubtle, RoundedCornerShape(12.dp)),
                     shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFAFAFA))
+                    colors = CardDefaults.cardColors(containerColor = PennyTheme.colors.surface)
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "Category Spending Summary (${if (selectedMonth == "All") "All Months" else selectedMonth})",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = TextBlack
+                            color = PennyTheme.colors.textPrimary
                         )
                         categorySummary.forEach { (catName, sum) ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(text = catName, fontSize = 11.sp, color = TextSecondary)
-                                Text(text = "₹${formatAmount(sum)}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TextBlack)
+                                Text(text = catName, fontSize = 11.sp, color = PennyTheme.colors.textSecondary)
+                                Text(text = "₹${formatAmount(sum)}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = PennyTheme.colors.textPrimary)
                             }
                         }
                     }
@@ -630,13 +625,13 @@ fun CustomTransactionsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (deletedTransactions.isEmpty()) {
-                            Text("No deleted transactions.", fontSize = 12.sp, color = TextSecondary)
+                            Text("No deleted transactions.", fontSize = 12.sp, color = PennyTheme.colors.textSecondary)
                         } else {
                             deletedTransactions.forEach { dtx ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(8.dp))
+                                        .border(1.dp, PennyTheme.colors.borderSubtle, RoundedCornerShape(8.dp))
                                         .padding(10.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
@@ -646,9 +641,9 @@ fun CustomTransactionsScreen(
                                             text = "${dtx.merchant} • ₹${formatAmount(dtx.amount)}",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = TextBlack
+                                            color = PennyTheme.colors.textPrimary
                                         )
-                                        Text(text = dtx.type.name, fontSize = 10.sp, color = TextSecondary)
+                                        Text(text = dtx.type.name, fontSize = 10.sp, color = PennyTheme.colors.textSecondary)
                                     }
                                     TextButton(onClick = { onRestoreDeletedTransaction(dtx.id) }) {
                                         Text("Restore", fontWeight = FontWeight.Bold, color = Color(0xFF065F46))
@@ -678,14 +673,14 @@ private fun PillBadge(text: String, isHighlight: Boolean) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(if (isHighlight) Color(0xFFFEF3C7) else Color(0xFFE5E7EB))
+            .background(if (isHighlight) Color(0xFFFEF3C7) else PennyTheme.colors.borderSubtle)
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         Text(
             text = text,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            color = if (isHighlight) Color(0xFFB45309) else TextBlack
+            color = if (isHighlight) Color(0xFFB45309) else PennyTheme.colors.textPrimary
         )
     }
 }
@@ -695,8 +690,8 @@ private fun FilterChip(text: String, isSelected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
-            .border(1.dp, if (isSelected) TableBorderBlack else Color.LightGray, RoundedCornerShape(6.dp))
-            .background(if (isSelected) TableBorderBlack else Color.White)
+            .border(1.dp, if (isSelected) PennyTheme.colors.border else Color.LightGray, RoundedCornerShape(6.dp))
+            .background(if (isSelected) PennyTheme.colors.border else Color.White)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 4.dp)
     ) {
@@ -704,7 +699,7 @@ private fun FilterChip(text: String, isSelected: Boolean, onClick: () -> Unit) {
             text = text,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
-            color = if (isSelected) Color.White else TextBlack
+            color = if (isSelected) (if (PennyTheme.colors.isDark) PennyTheme.colors.onGold else Color.White) else PennyTheme.colors.textPrimary
         )
     }
 }
@@ -726,7 +721,7 @@ private fun PendingCard(
             .fillMaxWidth()
             .border(1.dp, Color.LightGray.copy(alpha = 0.8f), RoundedCornerShape(12.dp)),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White)
+        colors = CardDefaults.cardColors(containerColor = PennyTheme.colors.surface)
     ) {
         Column(
             modifier = Modifier
@@ -756,7 +751,7 @@ private fun PendingCard(
                         text = transaction.merchant,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = TextBlack.copy(alpha = 0.85f),
+                        color = PennyTheme.colors.textPrimary.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -764,7 +759,7 @@ private fun PendingCard(
                         Text(
                             text = "UPI Ref: ${transaction.referenceId}",
                             fontSize = 10.sp,
-                            color = TextSecondary
+                            color = PennyTheme.colors.textSecondary
                         )
                     }
                     if (transaction.classificationUncertain) {
@@ -780,7 +775,7 @@ private fun PendingCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(TableBorderBlack)
+                        .background(PennyTheme.colors.border)
                         .clickable(onClick = onCategorizeClick)
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center
@@ -789,7 +784,7 @@ private fun PendingCard(
                         text = "Categorize",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = (if (PennyTheme.colors.isDark) PennyTheme.colors.onGold else Color.White)
                     )
                 }
             }
@@ -856,21 +851,21 @@ private fun BorderedTransactionTable(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(if (isCredit) Color(0xFF059669) else TableBorderBlack)
+                        .background(if (isCredit) Color(0xFF059669) else PennyTheme.colors.border)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = title,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack
+                    color = PennyTheme.colors.textPrimary
                 )
             }
             Text(
                 text = "${transactions.size} records",
                 fontSize = 11.sp,
                 fontStyle = FontStyle.Italic,
-                color = TextSecondary
+                color = PennyTheme.colors.textSecondary
             )
         }
 
@@ -880,22 +875,22 @@ private fun BorderedTransactionTable(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(2.dp, TableBorderBlack)
-                .background(Color.White)
+                .border(2.dp, PennyTheme.colors.border)
+                .background(PennyTheme.colors.background)
         ) {
             // Table Header: amount | Date & Time | partyHeader (Debited to / Credited from) | Reasons
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min)
-                    .background(Color(0xFFFAFAFA)),
+                    .background(PennyTheme.colors.surface),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "amount",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack,
+                    color = PennyTheme.colors.textPrimary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .weight(0.25f)
@@ -905,13 +900,13 @@ private fun BorderedTransactionTable(
                     modifier = Modifier
                         .width(2.dp)
                         .fillMaxHeight()
-                        .background(TableBorderBlack)
+                        .background(PennyTheme.colors.border)
                 )
                 Text(
                     text = "Date & Time",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack,
+                    color = PennyTheme.colors.textPrimary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .weight(0.24f)
@@ -921,13 +916,13 @@ private fun BorderedTransactionTable(
                     modifier = Modifier
                         .width(2.dp)
                         .fillMaxHeight()
-                        .background(TableBorderBlack)
+                        .background(PennyTheme.colors.border)
                 )
                 Text(
                     text = partyHeader,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack,
+                    color = PennyTheme.colors.textPrimary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .weight(0.28f)
@@ -937,13 +932,13 @@ private fun BorderedTransactionTable(
                     modifier = Modifier
                         .width(2.dp)
                         .fillMaxHeight()
-                        .background(TableBorderBlack)
+                        .background(PennyTheme.colors.border)
                 )
                 Text(
                     text = "Reasons",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack,
+                    color = PennyTheme.colors.textPrimary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .weight(0.23f)
@@ -956,7 +951,7 @@ private fun BorderedTransactionTable(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp)
-                    .background(TableBorderBlack)
+                    .background(PennyTheme.colors.border)
             )
 
             // Transactions Rows
@@ -972,13 +967,13 @@ private fun BorderedTransactionTable(
                             text = if (isCredit) "No credited transactions found" else "No debited transactions found",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = TextBlack
+                            color = PennyTheme.colors.textPrimary
                         )
                         Text(
                             text = if (isCredit) "Incoming UPI/bank credits will appear here" else "Payments from Google Pay/PhonePe will appear here",
                             fontSize = 10.sp,
                             fontStyle = FontStyle.Italic,
-                            color = TextSecondary
+                            color = PennyTheme.colors.textSecondary
                         )
                     }
                 }
@@ -1013,7 +1008,7 @@ private fun BorderedTransactionTable(
                             modifier = Modifier
                                 .width(2.dp)
                                 .fillMaxHeight()
-                                .background(TableBorderBlack)
+                                .background(PennyTheme.colors.border)
                         )
                         // Date & Time Column
                         Column(
@@ -1026,14 +1021,14 @@ private fun BorderedTransactionTable(
                                 text = dateStr,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = TextBlack,
+                                color = PennyTheme.colors.textPrimary,
                                 textAlign = TextAlign.Center
                             )
                             if (timeStr.isNotEmpty()) {
                                 Text(
                                     text = timeStr,
                                     fontSize = 9.sp,
-                                    color = TextSecondary,
+                                    color = PennyTheme.colors.textSecondary,
                                     textAlign = TextAlign.Center
                                 )
                             }
@@ -1042,12 +1037,12 @@ private fun BorderedTransactionTable(
                             modifier = Modifier
                                 .width(2.dp)
                                 .fillMaxHeight()
-                                .background(TableBorderBlack)
+                                .background(PennyTheme.colors.border)
                         )
                         Text(
                             text = tx.merchant,
                             fontSize = 11.sp,
-                            color = TextBlack,
+                            color = PennyTheme.colors.textPrimary,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -1059,13 +1054,13 @@ private fun BorderedTransactionTable(
                             modifier = Modifier
                                 .width(2.dp)
                                 .fillMaxHeight()
-                                .background(TableBorderBlack)
+                                .background(PennyTheme.colors.border)
                         )
                         Text(
                             text = tx.categoryName ?: "Others",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = TextBlack,
+                            color = PennyTheme.colors.textPrimary,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -1080,7 +1075,7 @@ private fun BorderedTransactionTable(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(1.dp)
-                            .background(TableBorderBlack)
+                            .background(PennyTheme.colors.border)
                     )
                 }
             }
@@ -1109,7 +1104,7 @@ private fun CategorySelectionSheet(
                 .fillMaxWidth()
                 .clickable(enabled = false) {},
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White)
+            colors = CardDefaults.cardColors(containerColor = PennyTheme.colors.surface)
         ) {
             Column(
                 modifier = Modifier
@@ -1130,12 +1125,12 @@ private fun CategorySelectionSheet(
                     text = "Select Category",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack
+                    color = PennyTheme.colors.textPrimary
                 )
                 Text(
                     text = "₹${formatAmount(transaction.amount)} • ${transaction.merchant}",
                     fontSize = 12.sp,
-                    color = TextSecondary
+                    color = PennyTheme.colors.textSecondary
                 )
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -1185,7 +1180,7 @@ private fun CategorySelectionSheet(
                                         text = name,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = TextBlack
+                                        color = PennyTheme.colors.textPrimary
                                     )
                                 }
                             }
@@ -1249,7 +1244,7 @@ private fun CategorySelectionSheet(
                         text = "Cancel",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        color = TextBlack
+                        color = PennyTheme.colors.textPrimary
                     )
                 }
             }
@@ -1285,8 +1280,8 @@ private fun TransactionDetailDialog(
                 .fillMaxWidth(0.92f)
                 .clickable(enabled = false) {},
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = androidx.compose.foundation.BorderStroke(2.dp, TableBorderBlack)
+            colors = CardDefaults.cardColors(containerColor = PennyTheme.colors.surface),
+            border = androidx.compose.foundation.BorderStroke(2.dp, PennyTheme.colors.border)
         ) {
             Column(
                 modifier = Modifier
@@ -1303,14 +1298,14 @@ private fun TransactionDetailDialog(
                         text = "Edit Transaction",
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TextBlack
+                        color = PennyTheme.colors.textPrimary
                     )
 
                     Text(
                         text = "✕",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TextSecondary,
+                        color = PennyTheme.colors.textSecondary,
                         modifier = Modifier
                             .clickable(onClick = onDismiss)
                             .padding(4.dp)
@@ -1320,7 +1315,7 @@ private fun TransactionDetailDialog(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Type Toggle (Debited vs Credited)
-                Text(text = "Transaction Type", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextBlack)
+                Text(text = "Transaction Type", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PennyTheme.colors.textPrimary)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1341,7 +1336,7 @@ private fun TransactionDetailDialog(
                             text = "PAID / DEBITED",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (txType == TransactionType.DEBIT) Color.White else TextBlack
+                            color = if (txType == TransactionType.DEBIT) Color.White else PennyTheme.colors.textPrimary
                         )
                     }
 
@@ -1360,7 +1355,7 @@ private fun TransactionDetailDialog(
                             text = "RECEIVED / CREDITED",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (txType == TransactionType.CREDIT) Color.White else TextBlack
+                            color = if (txType == TransactionType.CREDIT) Color.White else PennyTheme.colors.textPrimary
                         )
                     }
                 }
@@ -1368,7 +1363,7 @@ private fun TransactionDetailDialog(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 TextButton(onClick = onSwitchType) {
-                    Text("⚡ Quick Switch Debit/Credit", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TableBorderBlack)
+                    Text("⚡ Quick Switch Debit/Credit", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PennyTheme.colors.border)
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -1382,7 +1377,7 @@ private fun TransactionDetailDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = TableBorderBlack,
+                        focusedBorderColor = PennyTheme.colors.border,
                         unfocusedBorderColor = Color.LightGray
                     )
                 )
@@ -1398,7 +1393,7 @@ private fun TransactionDetailDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = TableBorderBlack,
+                        focusedBorderColor = PennyTheme.colors.border,
                         unfocusedBorderColor = Color.LightGray
                     )
                 )
@@ -1406,7 +1401,7 @@ private fun TransactionDetailDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // Reason / Category Selector
-                Text(text = "Reason / Category", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextBlack)
+                Text(text = "Reason / Category", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PennyTheme.colors.textPrimary)
                 Spacer(modifier = Modifier.height(6.dp))
 
                 // Scrollable Category Chips
@@ -1421,8 +1416,8 @@ private fun TransactionDetailDialog(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .border(1.5.dp, if (isSel) TableBorderBlack else Color.LightGray.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
-                                .background(if (isSel) TableBorderBlack else Color(0xFFF9FAFB))
+                                .border(1.5.dp, if (isSel) PennyTheme.colors.border else Color.LightGray.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                                .background(if (isSel) PennyTheme.colors.border else PennyTheme.colors.surfaceElevated)
                                 .clickable { selectedCat = cat }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
@@ -1430,7 +1425,7 @@ private fun TransactionDetailDialog(
                                 text = "${cat.iconKey} ${cat.name}",
                                 fontSize = 12.sp,
                                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSel) Color.White else TextBlack
+                                color = if (isSel) (if (PennyTheme.colors.isDark) PennyTheme.colors.onGold else Color.White) else PennyTheme.colors.textPrimary
                             )
                         }
                     }
@@ -1447,7 +1442,7 @@ private fun TransactionDetailDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = TableBorderBlack,
+                        focusedBorderColor = PennyTheme.colors.border,
                         unfocusedBorderColor = Color.LightGray
                     )
                 )
@@ -1460,18 +1455,18 @@ private fun TransactionDetailDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFFF3F4F6))
+                        .background(PennyTheme.colors.surfaceElevated)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "UPI Reference ID", fontSize = 10.sp, color = TextSecondary)
+                        Text(text = "UPI Reference ID", fontSize = 10.sp, color = PennyTheme.colors.textSecondary)
                         Text(
                             text = refId ?: "Reference ID unavailable",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (refId != null) TextBlack else TextSecondary
+                            color = if (refId != null) PennyTheme.colors.textPrimary else PennyTheme.colors.textSecondary
                         )
                     }
                     if (refId != null) {
@@ -1480,7 +1475,7 @@ private fun TransactionDetailDialog(
                             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("UPI Reference ID", refId))
                             Toast.makeText(context, "Copied Reference ID: $refId", Toast.LENGTH_SHORT).show()
                         }) {
-                            Text("Copy", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TableBorderBlack)
+                            Text("Copy", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PennyTheme.colors.border)
                         }
                     }
                 }
@@ -1492,7 +1487,7 @@ private fun TransactionDetailDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFFF3F4F6))
+                        .background(PennyTheme.colors.surfaceElevated)
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Row(
@@ -1502,13 +1497,13 @@ private fun TransactionDetailDialog(
                         Text(
                             text = "Source: ${transaction.sourceApp.ifEmpty { "Bank Alert" }}",
                             fontSize = 11.sp,
-                            color = TextSecondary
+                            color = PennyTheme.colors.textSecondary
                         )
                         Text(
                             text = "Status: ${transaction.status.name}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = TextSecondary
+                            color = PennyTheme.colors.textSecondary
                         )
                     }
                 }
@@ -1539,7 +1534,7 @@ private fun TransactionDetailDialog(
                             .weight(0.62f)
                             .height(44.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(TableBorderBlack)
+                            .background(PennyTheme.colors.border)
                             .clickable {
                                 val amountVal = amountText.toDoubleOrNull()
                                 if (amountVal != null && amountVal > 0 && merchantText.isNotBlank()) {
@@ -1557,7 +1552,7 @@ private fun TransactionDetailDialog(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(text = "Save Changes", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(text = "Save Changes", color = (if (PennyTheme.colors.isDark) PennyTheme.colors.onGold else Color.White), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1589,15 +1584,15 @@ private fun AddTransactionDialog(
                 .fillMaxWidth(0.90f)
                 .clickable(enabled = false) {},
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = androidx.compose.foundation.BorderStroke(1.5.dp, TableBorderBlack)
+            colors = CardDefaults.cardColors(containerColor = PennyTheme.colors.surface),
+            border = androidx.compose.foundation.BorderStroke(1.5.dp, PennyTheme.colors.border)
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
                     text = "Add Transaction",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack
+                    color = PennyTheme.colors.textPrimary
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -1624,7 +1619,7 @@ private fun AddTransactionDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Text(text = "Category", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextBlack)
+                Text(text = "Category", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PennyTheme.colors.textPrimary)
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Row(
@@ -1636,15 +1631,15 @@ private fun AddTransactionDialog(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .border(1.dp, if (isSel) TableBorderBlack else Color.LightGray, RoundedCornerShape(6.dp))
-                                .background(if (isSel) TableBorderBlack else Color.White)
+                                .border(1.dp, if (isSel) PennyTheme.colors.border else Color.LightGray, RoundedCornerShape(6.dp))
+                                .background(if (isSel) PennyTheme.colors.border else Color.White)
                                 .clickable { selectedCat = cat }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = cat.name,
                                 fontSize = 11.sp,
-                                color = if (isSel) Color.White else TextBlack
+                                color = if (isSel) (if (PennyTheme.colors.isDark) PennyTheme.colors.onGold else Color.White) else PennyTheme.colors.textPrimary
                             )
                         }
                     }
@@ -1665,7 +1660,7 @@ private fun AddTransactionDialog(
                             .clickable(onClick = onDismiss),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(text = "Cancel", fontSize = 12.sp, color = TextBlack)
+                        Text(text = "Cancel", fontSize = 12.sp, color = PennyTheme.colors.textPrimary)
                     }
 
                     Box(
@@ -1673,7 +1668,7 @@ private fun AddTransactionDialog(
                             .weight(1f)
                             .height(40.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(TableBorderBlack)
+                            .background(PennyTheme.colors.border)
                             .clickable {
                                 val amt = amountText.toDoubleOrNull()
                                 if (amt != null && merchantText.isNotBlank()) {
@@ -1691,7 +1686,7 @@ private fun AddTransactionDialog(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(text = "Save", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(text = "Save", color = (if (PennyTheme.colors.isDark) PennyTheme.colors.onGold else Color.White), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1707,8 +1702,8 @@ private fun DetailRow(label: String, value: String) {
             .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text = label, fontSize = 12.sp, color = TextSecondary)
-        Text(text = value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextBlack)
+        Text(text = label, fontSize = 12.sp, color = PennyTheme.colors.textSecondary)
+        Text(text = value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PennyTheme.colors.textPrimary)
     }
 }
 

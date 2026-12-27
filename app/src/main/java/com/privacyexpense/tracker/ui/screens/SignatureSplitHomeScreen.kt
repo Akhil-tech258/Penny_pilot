@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
@@ -50,11 +51,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.privacyexpense.tracker.ui.theme.AvatarPeach
-import com.privacyexpense.tracker.ui.theme.GlowAmber
-import com.privacyexpense.tracker.ui.theme.TableBorderBlack
-import com.privacyexpense.tracker.ui.theme.TextBlack
-import com.privacyexpense.tracker.ui.theme.TextSecondary
+import com.privacyexpense.tracker.ui.theme.InkwellToggle
+import com.privacyexpense.tracker.ui.theme.PennyTheme
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -65,11 +63,14 @@ fun SignatureSplitHomeScreen(
     userName: String = "Akhil",
     pendingCount: Int = 1,
     showBackupReminder: Boolean = false,
+    isDarkTheme: Boolean = false,
+    onToggleTheme: (Offset) -> Unit = {},
     onNavigateToTransactions: () -> Unit,
     onNavigateToRecurringBills: () -> Unit = {},
     onNavigateToBackup: () -> Unit,
     onNavigateToSettings: () -> Unit
 ) {
+    val colors = PennyTheme.colors
     var isProfileMaximized by remember { mutableStateOf(false) }
     var activeDualSection by remember { mutableStateOf<String?>(null) }
 
@@ -93,7 +94,7 @@ fun SignatureSplitHomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(colors.background)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -105,12 +106,21 @@ fun SignatureSplitHomeScreen(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            GlowAmber.copy(alpha = 0.55f),
-                            GlowAmber.copy(alpha = 0.20f),
+                            colors.glow.copy(alpha = 0.55f),
+                            colors.glow.copy(alpha = 0.20f),
                             Color.Transparent
                         )
                     )
                 )
+        )
+
+        // Inkwell theme toggle in top-right corner (48dp touch target)
+        InkwellToggle(
+            isDark = isDarkTheme,
+            onToggle = onToggleTheme,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 8.dp, end = 12.dp)
         )
 
         // Main Vertical Split Content
@@ -184,13 +194,13 @@ fun SignatureSplitHomeScreen(
                 )
             }
 
-            // VERTICAL DIVIDING LINE (Crisp 1.5dp black line from user's design)
+            // VERTICAL DIVIDING LINE (Crisp 1.5dp border line from user's design)
             Box(
                 modifier = Modifier
                     .width(1.5.dp)
                     .fillMaxHeight(0.85f)
                     .align(Alignment.CenterVertically)
-                    .background(TableBorderBlack.copy(alpha = 0.85f))
+                    .background(colors.border.copy(alpha = 0.85f))
             )
 
             // RIGHT PANEL: Peach Avatar + "Hi Akhil" (Minimized Bar)
@@ -207,7 +217,7 @@ fun SignatureSplitHomeScreen(
                     modifier = Modifier
                         .size(avatarSize)
                         .clip(CircleShape)
-                        .background(AvatarPeach)
+                        .background(colors.peach)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -220,7 +230,7 @@ fun SignatureSplitHomeScreen(
                         text = userName.take(1).uppercase(),
                         fontSize = 32.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TextBlack
+                        color = colors.onPeach
                     )
                 }
 
@@ -231,7 +241,7 @@ fun SignatureSplitHomeScreen(
                     text = "Hi $userName",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack,
+                    color = colors.textPrimary,
                     textAlign = TextAlign.Center
                 )
 
@@ -241,7 +251,7 @@ fun SignatureSplitHomeScreen(
                     text = "Tap to expand",
                     fontSize = 11.sp,
                     fontStyle = FontStyle.Italic,
-                    color = TextSecondary,
+                    color = colors.textSecondary,
                     textAlign = TextAlign.Center
                 )
             }
@@ -252,9 +262,9 @@ fun SignatureSplitHomeScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .padding(start = 20.dp, end = 64.dp, top = 10.dp)
                     .clickable(onClick = onNavigateToBackup),
-                colors = CardDefaults.cardColors(containerColor = AvatarPeach.copy(alpha = 0.8f)),
+                colors = CardDefaults.cardColors(containerColor = colors.peach.copy(alpha = 0.9f)),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Text(
@@ -262,7 +272,7 @@ fun SignatureSplitHomeScreen(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = TextBlack
+                    color = colors.onPeach
                 )
             }
         }
@@ -288,6 +298,7 @@ private fun NavItem(
     isSelected: Boolean = false,
     onClick: () -> Unit
 ) {
+    val colors = PennyTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -301,7 +312,7 @@ private fun NavItem(
             fontSize = 20.sp,
             fontStyle = FontStyle.Italic,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-            color = if (isSelected) TextBlack else TextBlack.copy(alpha = 0.85f),
+            color = if (isSelected) colors.textPrimary else colors.textPrimary.copy(alpha = 0.85f),
             letterSpacing = 0.5.sp
         )
 
@@ -310,7 +321,7 @@ private fun NavItem(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFE5B869))
+                    .background(colors.gold)
             )
         }
     }
@@ -321,10 +332,11 @@ private fun MaximizedProfileView(
     userName: String,
     onClose: () -> Unit
 ) {
+    val colors = PennyTheme.colors
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(colors.background)
             .padding(24.dp)
     ) {
         // Close button
@@ -339,42 +351,42 @@ private fun MaximizedProfileView(
                 text = "Profile",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = TextBlack
+                color = colors.textPrimary
             )
 
             Box(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(CircleShape)
-                    .border(1.dp, Color.LightGray, CircleShape)
+                    .border(1.dp, colors.borderSubtle, CircleShape)
                     .clickable(onClick = onClose),
                 contentAlignment = Alignment.Center
             ) {
-                Text(text = "✕", fontSize = 13.sp, color = TextBlack)
+                Text(text = "✕", fontSize = 13.sp, color = colors.textPrimary)
             }
         }
 
-        // Expanded Profile Details in White/Warm Aesthetic
+        // Expanded Profile Details
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = 60.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Large peach avatar with subtle ring
+            // Large peach avatar with gold ring
             Box(
                 modifier = Modifier
                     .size(96.dp)
                     .clip(CircleShape)
-                    .background(AvatarPeach)
-                    .border(3.dp, Color(0xFFE5B869), CircleShape),
+                    .background(colors.peach)
+                    .border(3.dp, colors.gold, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = userName.take(1).uppercase(),
                     fontSize = 38.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack
+                    color = colors.onPeach
                 )
             }
 
@@ -384,24 +396,23 @@ private fun MaximizedProfileView(
                 text = userName,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
-                color = TextBlack
+                color = colors.textPrimary
             )
 
             Text(
                 text = "Local Profile",
                 fontSize = 13.sp,
                 fontStyle = FontStyle.Italic,
-                color = TextSecondary
+                color = colors.textSecondary
             )
 
             Spacer(modifier = Modifier.height(32.dp))
 
-            // White Card with information (Matching Screen 6/7)
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.5.dp, TableBorderBlack, RoundedCornerShape(16.dp)),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                    .border(1.5.dp, colors.border, RoundedCornerShape(16.dp)),
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
@@ -409,24 +420,24 @@ private fun MaximizedProfileView(
                         text = "Hi, $userName",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TextBlack
+                        color = colors.textPrimary
                     )
                     Text(
                         text = "Good to see you!",
                         fontSize = 12.sp,
-                        color = TextSecondary
+                        color = colors.textSecondary
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color.LightGray.copy(alpha = 0.5f)))
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.borderSubtle))
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(text = "Name", fontSize = 13.sp, color = TextSecondary)
-                        Text(text = userName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextBlack)
+                        Text(text = "Name", fontSize = 13.sp, color = colors.textSecondary)
+                        Text(text = userName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -435,8 +446,8 @@ private fun MaximizedProfileView(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(text = "Account", fontSize = 13.sp, color = TextSecondary)
-                        Text(text = "Local Encrypted Profile", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextBlack)
+                        Text(text = "Account", fontSize = 13.sp, color = colors.textSecondary)
+                        Text(text = "Local Profile", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -445,8 +456,8 @@ private fun MaximizedProfileView(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(text = "Storage", fontSize = 13.sp, color = TextSecondary)
-                        Text(text = "Offline • 100% Private", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color(0xFF10B981))
+                        Text(text = "Storage", fontSize = 13.sp, color = colors.textSecondary)
+                        Text(text = "Offline • 100% Private", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.credit)
                     }
                 }
             }

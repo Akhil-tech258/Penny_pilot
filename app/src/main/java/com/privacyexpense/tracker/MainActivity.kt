@@ -77,7 +77,10 @@ import com.privacyexpense.tracker.ui.screens.SignatureSplitHomeScreen
 import com.privacyexpense.tracker.data.model.RecurringBill
 import com.privacyexpense.tracker.ui.screens.RecurringBillsScreen
 import com.privacyexpense.tracker.ui.screens.WelcomeScreen
+import com.privacyexpense.tracker.ui.theme.InkSpreadTransitionContainer
 import com.privacyexpense.tracker.ui.theme.PrivacyExpenseTrackerTheme
+import com.privacyexpense.tracker.ui.theme.ThemeMode
+import com.privacyexpense.tracker.ui.theme.isThemeDark
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -132,14 +135,33 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
-            PrivacyExpenseTrackerTheme {
-                ExpenseTrackerRootApp(
-                    dbHelper = dbHelper,
-                    pendingNavigateTarget = pendingNavigateTarget,
-                    onConsumeNavigateTarget = { pendingNavigateTarget = null },
-                    pendingManualAddText = pendingManualAddText,
-                    onConsumeManualAddText = { pendingManualAddText = null }
-                )
+            val prefs = remember { getSharedPreferences("expense_tracker_session", Context.MODE_PRIVATE) }
+            var themeMode by remember {
+                mutableStateOf(ThemeMode.fromStorage(prefs.getString(ThemeMode.PREF_KEY, null)))
+            }
+            val isDark = isThemeDark(themeMode)
+
+            PrivacyExpenseTrackerTheme(darkTheme = isDark) {
+                InkSpreadTransitionContainer(
+                    isDarkTheme = isDark,
+                    onCommitThemeChange = {}
+                ) { triggerInkTransition ->
+                    ExpenseTrackerRootApp(
+                        dbHelper = dbHelper,
+                        isDarkTheme = isDark,
+                        themeMode = themeMode,
+                        onChangeThemeMode = { newMode, origin ->
+                            triggerInkTransition(origin) {
+                                themeMode = newMode
+                                prefs.edit().putString(ThemeMode.PREF_KEY, newMode.name).apply()
+                            }
+                        },
+                        pendingNavigateTarget = pendingNavigateTarget,
+                        onConsumeNavigateTarget = { pendingNavigateTarget = null },
+                        pendingManualAddText = pendingManualAddText,
+                        onConsumeManualAddText = { pendingManualAddText = null }
+                    )
+                }
             }
         }
     }
@@ -210,6 +232,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ExpenseTrackerRootApp(
     dbHelper: AppDatabaseHelper,
+    isDarkTheme: Boolean = false,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    onChangeThemeMode: (ThemeMode, androidx.compose.ui.geometry.Offset) -> Unit = { _, _ -> },
     pendingNavigateTarget: String? = null,
     onConsumeNavigateTarget: () -> Unit = {},
     pendingManualAddText: String? = null,
@@ -387,6 +412,11 @@ fun ExpenseTrackerRootApp(
                     userName = currentProfile?.displayName ?: "Akhil",
                     pendingCount = pendingList.size,
                     showBackupReminder = backupReminderDue,
+                    isDarkTheme = isDarkTheme,
+                    onToggleTheme = { origin ->
+                        val next = if (isDarkTheme) ThemeMode.LIGHT else ThemeMode.DARK
+                        onChangeThemeMode(next, origin)
+                    },
                     onNavigateToTransactions = {
                         coroutineScope.launch {
                             refreshData()
@@ -590,6 +620,10 @@ fun ExpenseTrackerRootApp(
                     blockedPatterns = blockedPatternsList,
                     hasNotificationAccess = hasNotificationAccess,
                     hasAlertPermission = hasAlertPermission,
+                    themeMode = themeMode,
+                    onThemeModeSelected = { newMode, origin ->
+                        onChangeThemeMode(newMode, origin)
+                    },
                     detectionEnabledInitial = prefs.getBoolean("detection_enabled", true),
                     vibrationEnabledInitial = prefs.getBoolean("vibration_enabled", true),
                     onAddCategory = { name, icon ->
@@ -692,7 +726,8 @@ fun ExpenseTrackerRootApp(
 
         AlertDialog(
             onDismissRequest = { backupViewModel.cancelRestoreConfirmation() },
-            title = { Text("Restore Backup") },
+            containerColor = com.privacyexpense.tracker.ui.theme.PennyTheme.colors.surface,
+            title = { Text("Restore Backup", color = com.privacyexpense.tracker.ui.theme.PennyTheme.colors.textPrimary) },
             text = {
                 Column {
                     Text("Backup date: ${conf.backupDateFormatted}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

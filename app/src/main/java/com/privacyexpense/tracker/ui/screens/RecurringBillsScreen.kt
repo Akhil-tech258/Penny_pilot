@@ -44,9 +44,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.privacyexpense.tracker.data.model.RecurringBill
-import com.privacyexpense.tracker.ui.theme.TableBorderBlack
-import com.privacyexpense.tracker.ui.theme.TextBlack
-import com.privacyexpense.tracker.ui.theme.TextSecondary
+import com.privacyexpense.tracker.ui.theme.PennyTheme
 
 @Composable
 fun RecurringBillsScreen(
@@ -59,6 +57,7 @@ fun RecurringBillsScreen(
 ) {
     BackHandler { onBack() }
 
+    val colors = PennyTheme.colors
     var showAddDialog by remember { mutableStateOf(false) }
 
     val totalMonthlyCommitment = bills.filter { it.isActive }.sumOf { it.amount }
@@ -66,7 +65,7 @@ fun RecurringBillsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(colors.background)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -85,14 +84,14 @@ fun RecurringBillsScreen(
                     text = "← Back",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
-                    color = TextBlack,
+                    color = colors.textPrimary,
                     modifier = Modifier.clickable { onBack() }
                 )
 
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(TableBorderBlack)
+                        .background(colors.peach)
                         .clickable { showAddDialog = true }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
@@ -100,7 +99,7 @@ fun RecurringBillsScreen(
                         text = "+ Add Bill",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = colors.onPeach
                     )
                 }
             }
@@ -111,13 +110,13 @@ fun RecurringBillsScreen(
                 text = "Recurring Bills & Subscriptions",
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
-                color = TextBlack
+                color = colors.textPrimary
             )
 
             Text(
                 text = "Track fixed commitments without waiting for notifications",
                 fontSize = 12.sp,
-                color = TextSecondary
+                color = colors.textSecondary
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -126,8 +125,8 @@ fun RecurringBillsScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.5.dp, TableBorderBlack, RoundedCornerShape(12.dp)),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFFAFAFA)),
+                    .border(1.5.dp, colors.border, RoundedCornerShape(12.dp)),
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Row(
@@ -141,20 +140,20 @@ fun RecurringBillsScreen(
                         Text(
                             text = "Total Monthly Bills",
                             fontSize = 12.sp,
-                            color = TextSecondary
+                            color = colors.textSecondary
                         )
                         Text(
                             text = "₹${String.format(Locale.US, "%.2f", totalMonthlyCommitment)}",
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
-                            color = TextBlack
+                            color = colors.textPrimary
                         )
                     }
                     Text(
                         text = "${bills.size} Active Commitments",
                         fontSize = 11.sp,
                         fontStyle = FontStyle.Italic,
-                        color = TextSecondary
+                        color = colors.textSecondary
                     )
                 }
             }
@@ -175,12 +174,12 @@ fun RecurringBillsScreen(
                             text = "No recurring bills set up yet",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
-                            color = TextBlack
+                            color = colors.textPrimary
                         )
                         Text(
                             text = "Add Rent, Wi-Fi, Netflix, Gym, or EMIs to track easily",
                             fontSize = 12.sp,
-                            color = TextSecondary
+                            color = colors.textSecondary
                         )
                     }
                 }
@@ -222,11 +221,12 @@ private fun RecurringBillItem(
     onMarkAsPaid: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val colors = PennyTheme.colors
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, TableBorderBlack, RoundedCornerShape(10.dp)),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+            .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp)),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(10.dp)
     ) {
         Row(
@@ -241,18 +241,18 @@ private fun RecurringBillItem(
                     text = bill.title,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack
+                    color = colors.textPrimary
                 )
                 Text(
                     text = "₹${String.format(Locale.US, "%.2f", bill.amount)} • Due on ${bill.dueDay}th every month",
                     fontSize = 12.sp,
-                    color = TextSecondary
+                    color = colors.textSecondary
                 )
                 Text(
                     text = "Category: ${bill.categoryName}",
                     fontSize = 11.sp,
                     fontStyle = FontStyle.Italic,
-                    color = TextSecondary
+                    color = colors.textSecondary
                 )
             }
 
@@ -261,7 +261,7 @@ private fun RecurringBillItem(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (isPaidThisMonth) Color(0xFFE5E7EB) else Color(0xFF059669))
+                        .background(if (isPaidThisMonth) colors.surfaceElevated else colors.credit)
                         .clickable(enabled = !isPaidThisMonth, onClick = onMarkAsPaid)
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
@@ -269,7 +269,7 @@ private fun RecurringBillItem(
                         text = if (isPaidThisMonth) "Paid ✓" else "Mark Paid",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isPaidThisMonth) TextSecondary else Color.White
+                        color = if (isPaidThisMonth) colors.textSecondary else Color.White
                     )
                 }
 
@@ -278,12 +278,12 @@ private fun RecurringBillItem(
                     modifier = Modifier
                         .size(28.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFFEE2E2))
+                        .background(colors.errorBg)
                         .clickable(onClick = onDelete)
                         .padding(4.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = "✕", fontSize = 11.sp, color = Color(0xFFDC2626), fontWeight = FontWeight.Bold)
+                    Text(text = "✕", fontSize = 11.sp, color = colors.debit, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -300,14 +300,16 @@ private fun AddRecurringBillDialog(
     var dueDayText by remember { mutableStateOf("1") }
     var categoryName by remember { mutableStateOf("Bills") }
 
+    val colors = PennyTheme.colors
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = colors.surface,
         title = {
             Text(
                 text = "New Recurring Bill",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = TextBlack
+                color = colors.textPrimary
             )
         },
         text = {
@@ -355,7 +357,7 @@ private fun AddRecurringBillDialog(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(TableBorderBlack)
+                    .background(colors.peach)
                     .clickable {
                         val amt = amountText.toDoubleOrNull() ?: 0.0
                         val day = dueDayText.toIntOrNull()?.coerceIn(1, 31) ?: 1
@@ -372,7 +374,7 @@ private fun AddRecurringBillDialog(
                     }
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                Text(text = "Save Bill", color = Color.White, fontWeight = FontWeight.Bold)
+                Text(text = "Save Bill", color = colors.onPeach, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -381,7 +383,7 @@ private fun AddRecurringBillDialog(
                 modifier = Modifier
                     .clickable(onClick = onDismiss)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                color = TextSecondary
+                color = colors.textSecondary
             )
         }
     )
