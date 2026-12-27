@@ -318,34 +318,36 @@ fun SettingsScreen(
     categories: List<Category>,
     monitoredPackages: List<String> = emptyList(),
     blockedPatterns: List<String> = emptyList(),
+    hasNotificationAccess: Boolean = false,
+    hasAlertPermission: Boolean = false,
     detectionEnabledInitial: Boolean,
     vibrationEnabledInitial: Boolean,
-    appLockEnabledInitial: Boolean,
     onAddCategory: (name: String, icon: String) -> Unit,
     onDeleteCategory: (Long) -> Unit,
     onToggleCategoryNotification: (Long, Boolean) -> Unit,
     onAddMonitoredPackage: (String) -> Unit = {},
     onRemoveMonitoredPackage: (String) -> Unit = {},
+    onResetMonitoredPackages: () -> Unit = {},
     onRemoveBlockedPattern: (String) -> Unit = {},
     onOpenNotificationSettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onDetectionEnabledChange: (Boolean) -> Unit,
     onVibrationEnabledChange: (Boolean) -> Unit,
-    onAppLockEnabledChange: (Boolean) -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
 
     var detectionEnabled by remember(detectionEnabledInitial) { mutableStateOf(detectionEnabledInitial) }
-    var appLockEnabled by remember(appLockEnabledInitial) { mutableStateOf(appLockEnabledInitial) }
     var vibrationEnabled by remember(vibrationEnabledInitial) { mutableStateOf(vibrationEnabledInitial) }
 
     var showAddCategoryDialog by remember { mutableStateOf(false) }
     var showMonitoredAppsDialog by remember { mutableStateOf(false) }
     var showBlockedPatternsDialog by remember { mutableStateOf(false) }
     var newPackageInput by remember { mutableStateOf("") }
+    var packageError by remember { mutableStateOf<String?>(null) }
     var newCatName by remember { mutableStateOf("") }
     var newCatIcon by remember { mutableStateOf("🏷️") }
+    var categoryError by remember { mutableStateOf<String?>(null) }
 
     Box(
         modifier = Modifier
@@ -407,25 +409,51 @@ fun SettingsScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(54.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .border(1.dp, TableBorderBlack, RoundedCornerShape(8.dp))
+                                .border(
+                                    1.dp,
+                                    if (hasNotificationAccess) Color(0xFF10B981) else TableBorderBlack,
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .background(if (hasNotificationAccess) Color(0xFFECFDF5) else Color.White)
                                 .clickable { onOpenNotificationSettings() },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(text = "Notification Access", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextBlack)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(text = "Notification Access", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextBlack)
+                                Text(
+                                    text = if (hasNotificationAccess) "● On" else "○ Off",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (hasNotificationAccess) Color(0xFF065F46) else Color(0xFFDC2626)
+                                )
+                            }
                         }
 
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(54.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(AvatarPeach)
+                                .border(
+                                    1.dp,
+                                    if (hasAlertPermission) Color(0xFF10B981) else AvatarPeach,
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .background(if (hasAlertPermission) Color(0xFFECFDF5) else AvatarPeach)
                                 .clickable { onRequestNotificationPermission() },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(text = "Allow Alerts", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextBlack)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(text = "Allow Alerts", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextBlack)
+                                Text(
+                                    text = if (hasAlertPermission) "● On" else "○ Off",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (hasAlertPermission) Color(0xFF065F46) else Color(0xFFDC2626)
+                                )
+                            }
                         }
                     }
                 }
@@ -447,7 +475,10 @@ fun SettingsScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(AccentGold)
-                        .clickable { showAddCategoryDialog = true }
+                        .clickable {
+                            categoryError = null
+                            showAddCategoryDialog = true
+                        }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(text = "+ Add", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextBlack)
@@ -560,30 +591,9 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(1.dp, Color.LightGray.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(text = "App Lock on Resume", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextBlack)
-                        Text(text = "Require password when reopening app", fontSize = 11.sp, color = TextSecondary)
-                    }
-                    Switch(
-                        checked = appLockEnabled,
-                        onCheckedChange = {
-                            appLockEnabled = it
-                            onAppLockEnabledChange(it)
-                        },
-                        colors = SwitchDefaults.colors(checkedThumbColor = TableBorderBlack, checkedTrackColor = AvatarPeach)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, Color.LightGray.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                         .clickable {
                             newPackageInput = ""
+                            packageError = null
                             showMonitoredAppsDialog = true
                         }
                         .padding(14.dp),
@@ -644,7 +654,7 @@ fun SettingsScreen(
                 Column {
                     OutlinedTextField(
                         value = newCatName,
-                        onValueChange = { newCatName = it },
+                        onValueChange = { newCatName = it; categoryError = null },
                         label = { Text("Category Name") },
                         placeholder = { Text("e.g. Investment, Fuel, Pets") },
                         singleLine = true,
@@ -659,15 +669,26 @@ fun SettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    categoryError?.let { err ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(text = err, fontSize = 11.sp, color = Color(0xFFDC2626))
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (newCatName.isNotBlank()) {
-                        onAddCategory(newCatName.trim(), newCatIcon.trim().ifEmpty { "🏷️" })
-                        newCatName = ""
-                        newCatIcon = "🏷️"
-                        showAddCategoryDialog = false
+                    val trimmed = newCatName.trim()
+                    when {
+                        trimmed.isBlank() -> categoryError = "Please enter a category name."
+                        categories.any { it.name.equals(trimmed, ignoreCase = true) } ->
+                            categoryError = "Category \"$trimmed\" already exists."
+                        else -> {
+                            onAddCategory(trimmed, newCatIcon.trim().ifEmpty { "🏷️" })
+                            newCatName = ""
+                            newCatIcon = "🏷️"
+                            categoryError = null
+                            showAddCategoryDialog = false
+                        }
                     }
                 }) {
                     Text("Add", color = TableBorderBlack, fontWeight = FontWeight.Bold)
@@ -698,28 +719,49 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Only notifications from these packages are read:",
+                        text = "Monitored packages (bank apps & default SMS are also accepted):",
                         fontSize = 12.sp,
                         color = TextSecondary
                     )
                     OutlinedTextField(
                         value = newPackageInput,
-                        onValueChange = { newPackageInput = it },
+                        onValueChange = { newPackageInput = it; packageError = null },
                         label = { Text("Add app package name") },
                         placeholder = { Text("e.g. com.snapwork.hdfc") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    TextButton(
-                        onClick = {
-                            val trimmed = newPackageInput.trim()
-                            if (trimmed.contains(".")) {
-                                onAddMonitoredPackage(trimmed)
-                                newPackageInput = ""
-                            }
-                        }
+                    packageError?.let { err ->
+                        Text(text = err, fontSize = 11.sp, color = Color(0xFFDC2626))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("+ Add Package", fontWeight = FontWeight.Bold, color = TableBorderBlack)
+                        TextButton(
+                            onClick = {
+                                val trimmed = newPackageInput.trim()
+                                when {
+                                    !trimmed.contains(".") || trimmed.contains(" ") ->
+                                        packageError = "Enter a valid package name (e.g. com.bank.app)."
+                                    trimmed in monitoredPackages ->
+                                        packageError = "Package is already in the list."
+                                    else -> {
+                                        onAddMonitoredPackage(trimmed)
+                                        newPackageInput = ""
+                                        packageError = null
+                                    }
+                                }
+                            }
+                        ) {
+                            Text("+ Add Package", fontWeight = FontWeight.Bold, color = TableBorderBlack)
+                        }
+                        TextButton(onClick = {
+                            onResetMonitoredPackages()
+                            packageError = null
+                        }) {
+                            Text("Reset Defaults", fontSize = 11.sp, color = TextSecondary)
+                        }
                     }
                     Text(text = "Quick-add bank apps:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
                     suggestedBankApps.filter { (_, pkg) -> pkg !in monitoredPackages }.forEach { (label, pkg) ->

@@ -1,6 +1,8 @@
 package com.privacyexpense.tracker
 
 import android.Manifest
+import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -48,6 +51,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.privacyexpense.tracker.data.db.AppDatabaseHelper
 import com.privacyexpense.tracker.data.model.Category
@@ -61,6 +66,7 @@ import com.privacyexpense.tracker.data.security.RestoreMode
 import com.privacyexpense.tracker.service.NotificationHelper
 import com.privacyexpense.tracker.service.NotificationSourceAllowlist
 import com.privacyexpense.tracker.service.TransactionDetectionEngine
+import com.privacyexpense.tracker.service.TransactionNotificationListener
 import com.privacyexpense.tracker.ui.screens.BackupScreen
 import com.privacyexpense.tracker.ui.screens.CreateProfileScreen
 import com.privacyexpense.tracker.ui.screens.CustomTransactionsScreen
@@ -257,52 +263,22 @@ fun ExpenseTrackerRootApp(
     suspend fun proceedFromSplash() {
         if (currentScreen != AppNavState.SPLASH) return
         val profile = withContext(Dispatchers.IO) { dbHelper.getProfile() }
-        val isLoggedIn = prefs.getBoolean("is_logged_in", false)
-        val appLockEnabled = prefs.getBoolean("app_lock_enabled", true)
-        if (profile == null) {
-            currentProfile = null
-            currentScreen = AppNavState.WELCOME
-        } else if (!appLockEnabled && isLoggedIn) {
-            currentProfile = profile
-            currentScreen = AppNavState.HOME
-        } else {
-            currentProfile = profile
-            prefs.edit().putBoolean("is_logged_in", false).apply()
-            currentScreen = AppNavState.LOGIN
-        }
+        currentProfile = profile
+        currentScreen = AppNavState.HOME
     }
 
+    var hasNotificationAccess by remember { mutableStateOf(hasNotificationListenerAccess(context)) }
+    var hasAlertPermission by remember { mutableStateOf(hasPostNotificationsPermission(context)) }
+
     val lifecycleOwner = LocalLifecycleOwner.current
-    var lastBackgroundedAt by remember { mutableLongStateOf(0L) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_STOP -> {
-                    lastBackgroundedAt = System.currentTimeMillis()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotificationAccess = hasNotificationListenerAccess(context)
+                hasAlertPermission = hasPostNotificationsPermission(context)
+                if (hasNotificationAccess) {
+                    requestListenerRebindIfGranted(context)
                 }
-                Lifecycle.Event.ON_START -> {
-                    val bgAt = lastBackgroundedAt
-                    lastBackgroundedAt = 0L
-                    if (bgAt > 0L && System.currentTimeMillis() - bgAt > 30_000L) {
-                        coroutineScope.launch {
-                            val profile = withContext(Dispatchers.IO) { dbHelper.getProfile() }
-                            if (prefs.getBoolean("app_lock_enabled", true) &&
-                                profile != null &&
-                                currentScreen !in setOf(
-                                    AppNavState.SPLASH,
-                                    AppNavState.WELCOME,
-                                    AppNavState.CREATE_PROFILE,
-                                    AppNavState.LOGIN
-                                )
-                            ) {
-                                currentProfile = profile
-                                prefs.edit().putBoolean("is_logged_in", false).apply()
-                                currentScreen = AppNavState.LOGIN
-                            }
-                        }
-                    }
-                }
-                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -313,7 +289,10 @@ fun ExpenseTrackerRootApp(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
-        if (!isGranted) {
+        hasAlertPermission = hasPostNotificationsPermission(context)
+        if (isGranted) {
+            Toast.makeText(context, "Expense alerts enabled", Toast.LENGTH_SHORT).show()
+        } else {
             Toast.makeText(context, "Notification permission is needed for expense alerts", Toast.LENGTH_SHORT).show()
         }
     }
@@ -336,8 +315,10 @@ fun ExpenseTrackerRootApp(
     }
 
     LaunchedEffect(Unit) {
+        requestListenerRebindIfGranted(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                prefs.edit().putBoolean("asked_post_notifications", true).apply()
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
@@ -391,86 +372,9 @@ fun ExpenseTrackerRootApp(
                     )
             }
 
-            AppNavState.WELCOME -> {
-                WelcomeScreen(
-                    onCreateProfileClick = {
-                        prefilledProfileName = ""
-                        currentScreen = AppNavState.CREATE_PROFILE
-                    },
-                    onLoginClick = {
-                        val profile = currentProfile
-                        if (profile != null) {
-                            currentProfile = profile
-                            currentScreen = AppNavState.LOGIN
-                        } else {
-                            prefilledProfileName = ""
-                            currentScreen = AppNavState.CREATE_PROFILE
-                        }
-                    },
-                    onRestoreBackupClick = {
-                        backupViewModel.clearStatus()
-                        importBackupLauncher.launch(arrayOf("*/*"))
-                    },
-                    hasExistingProfile = currentProfile != null,
-                    onVerifyExistingProfilePassword = { entered ->
-                        val p = currentProfile
-                        p != null && CryptoManager.verifyPassword(entered, p.passwordSalt, p.passwordHash)
-                    },
-                    isBusy = backupViewModel.isBusy,
-                    statusMessage = backupViewModel.statusMessage,
-                    statusIsError = backupViewModel.statusIsError
-                )
-            }
-
-            AppNavState.CREATE_PROFILE -> {
-                CreateProfileScreen(
-                    initialName = prefilledProfileName,
-                    onCreateProfile = { name, password ->
-                        val salt = CryptoManager.generateSalt()
-                        val hash = CryptoManager.hashPassword(password, salt)
-                        val profile = LocalProfile(displayName = name, passwordSalt = salt, passwordHash = hash)
-                        coroutineScope.launch {
-                            withContext(Dispatchers.IO) { dbHelper.saveProfile(profile) }
-                            currentProfile = profile
-                            prefilledProfileName = ""
-                            prefs.edit().putBoolean("is_logged_in", true).apply()
-                            currentScreen = AppNavState.HOME
-                        }
-                    },
-                    onBack = { currentScreen = AppNavState.WELCOME }
-                )
-            }
-
-            AppNavState.LOGIN -> {
-                LoginScreen(
-                    profileName = currentProfile?.displayName ?: "User",
-                    onLogin = { enteredPass ->
-                        val p = currentProfile
-                        if (p != null && CryptoManager.verifyPassword(enteredPass, p.passwordSalt, p.passwordHash)) {
-                            currentProfile = p
-                            prefs.edit().putBoolean("is_logged_in", true).apply()
-                            currentScreen = AppNavState.HOME
-                            true
-                        } else {
-                            false
-                        }
-                    },
-                    onBack = { currentScreen = AppNavState.WELCOME },
-                    onResetProfileClick = {
-                        coroutineScope.launch {
-                            withContext(Dispatchers.IO) { dbHelper.wipeAllData() }
-                            prefs.edit().clear().apply()
-                            java.io.File(context.filesDir, BackupViewModel.SAFETY_SNAPSHOT_FILENAME).delete()
-                            backupViewModel.refreshSnapshotState(context, prefs)
-                            backupViewModel.clearStatus()
-                            refreshData()
-                            currentProfile = null
-                            currentScreen = AppNavState.WELCOME
-                        }
-                    }
-                )
-            }
-
+            AppNavState.WELCOME,
+            AppNavState.CREATE_PROFILE,
+            AppNavState.LOGIN,
             AppNavState.HOME -> {
                 val lastBackupTime = prefs.getLong(BackupViewModel.PREF_LAST_BACKUP_TIME, 0L)
                 val transactionCount = pendingList.size + savedList.size + deletedList.size
@@ -500,11 +404,7 @@ fun ExpenseTrackerRootApp(
                         backupViewModel.refreshSnapshotState(context, prefs)
                         currentScreen = AppNavState.BACKUP
                     },
-                    onNavigateToSettings = { currentScreen = AppNavState.SETTINGS },
-                    onLogout = {
-                        prefs.edit().putBoolean("is_logged_in", false).apply()
-                        currentScreen = AppNavState.LOGIN
-                    }
+                    onNavigateToSettings = { currentScreen = AppNavState.SETTINGS }
                 )
             }
 
@@ -688,43 +588,60 @@ fun ExpenseTrackerRootApp(
                     categories = categoriesList,
                     monitoredPackages = monitoredPackagesState,
                     blockedPatterns = blockedPatternsList,
+                    hasNotificationAccess = hasNotificationAccess,
+                    hasAlertPermission = hasAlertPermission,
                     detectionEnabledInitial = prefs.getBoolean("detection_enabled", true),
                     vibrationEnabledInitial = prefs.getBoolean("vibration_enabled", true),
-                    appLockEnabledInitial = prefs.getBoolean("app_lock_enabled", true),
                     onAddCategory = { name, icon ->
                         coroutineScope.launch {
                             withContext(Dispatchers.IO) {
                                 dbHelper.addCategory(Category(name = name, iconKey = icon, colorHex = "#F4D3A1", sortOrder = categoriesList.size))
                             }
                             refreshData()
+                            Toast.makeText(context, "Added category \"$name\"", Toast.LENGTH_SHORT).show()
                         }
                     },
                     onDeleteCategory = { id ->
                         coroutineScope.launch {
                             withContext(Dispatchers.IO) { dbHelper.deleteCategory(id) }
                             refreshData()
+                            Toast.makeText(context, "Category removed", Toast.LENGTH_SHORT).show()
                         }
                     },
                     onToggleCategoryNotification = { id, enabled ->
                         coroutineScope.launch {
                             withContext(Dispatchers.IO) { dbHelper.updateCategoryNotification(id, enabled) }
                             refreshData()
+                            Toast.makeText(
+                                context,
+                                if (enabled) "Category shown in notifications" else "Category hidden from notifications",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
                     onAddMonitoredPackage = { pkg ->
                         val updated = (monitoredPackagesState + pkg).toSet()
                         NotificationSourceAllowlist.saveMonitoredPackages(prefs, updated)
                         monitoredPackagesState = updated.toList().sorted()
+                        Toast.makeText(context, "Added $pkg to monitored apps", Toast.LENGTH_SHORT).show()
                     },
                     onRemoveMonitoredPackage = { pkg ->
                         val updated = (monitoredPackagesState - pkg).toSet()
                         NotificationSourceAllowlist.saveMonitoredPackages(prefs, updated)
                         monitoredPackagesState = updated.toList().sorted()
+                        Toast.makeText(context, "Removed $pkg from monitored apps", Toast.LENGTH_SHORT).show()
+                    },
+                    onResetMonitoredPackages = {
+                        val defaults = NotificationSourceAllowlist.DEFAULT_MONITORED_PACKAGES
+                        NotificationSourceAllowlist.saveMonitoredPackages(prefs, defaults)
+                        monitoredPackagesState = defaults.toList().sorted()
+                        Toast.makeText(context, "Reset monitored apps to defaults", Toast.LENGTH_SHORT).show()
                     },
                     onRemoveBlockedPattern = { pattern ->
                         coroutineScope.launch {
                             withContext(Dispatchers.IO) { dbHelper.deleteFakePattern(pattern) }
                             refreshData()
+                            Toast.makeText(context, "Removed blocked pattern", Toast.LENGTH_SHORT).show()
                         }
                     },
                     onOpenNotificationSettings = {
@@ -734,20 +651,34 @@ fun ExpenseTrackerRootApp(
                         context.startActivity(intent)
                     },
                     onRequestNotificationPermission = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        val activity = context as? Activity
+                        val permanentlyDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            prefs.getBoolean("asked_post_notifications", false) &&
+                            activity != null &&
+                            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+
+                        if (hasAlertPermission || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || permanentlyDenied) {
+                            openAppNotificationSettings(context)
                         } else {
-                            Toast.makeText(context, "Notification permission already active", Toast.LENGTH_SHORT).show()
+                            prefs.edit().putBoolean("asked_post_notifications", true).apply()
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                     },
                     onDetectionEnabledChange = { enabled ->
                         prefs.edit().putBoolean("detection_enabled", enabled).apply()
+                        Toast.makeText(
+                            context,
+                            if (enabled) "Transaction detection enabled" else "Transaction detection paused",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     },
                     onVibrationEnabledChange = { enabled ->
                         prefs.edit().putBoolean("vibration_enabled", enabled).apply()
-                    },
-                    onAppLockEnabledChange = { enabled ->
-                        prefs.edit().putBoolean("app_lock_enabled", enabled).apply()
+                        Toast.makeText(
+                            context,
+                            if (enabled) "Notification vibration enabled" else "Notification vibration muted",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     },
                     onBack = { currentScreen = AppNavState.HOME }
                 )
@@ -815,18 +746,11 @@ fun ExpenseTrackerRootApp(
                 TextButton(
                     enabled = canProceed,
                     onClick = {
-                        backupViewModel.confirmAndApplyRestore(context, dbHelper, prefs, mode = selectedMode) { appliedPayload ->
+                        backupViewModel.confirmAndApplyRestore(context, dbHelper, prefs, mode = selectedMode) { _ ->
                             coroutineScope.launch {
                                 refreshData()
-                                val prof = withContext(Dispatchers.IO) { dbHelper.getProfile() }
-                                if (prof != null) {
-                                    currentProfile = prof
-                                    prefs.edit().putBoolean("is_logged_in", true).apply()
-                                    currentScreen = AppNavState.HOME
-                                } else {
-                                    prefilledProfileName = appliedPayload.displayName ?: ""
-                                    currentScreen = AppNavState.CREATE_PROFILE
-                                }
+                                currentProfile = withContext(Dispatchers.IO) { dbHelper.getProfile() }
+                                currentScreen = AppNavState.HOME
                             }
                         }
                     }
@@ -844,4 +768,33 @@ fun ExpenseTrackerRootApp(
             }
         )
     }
+}
+
+private fun hasNotificationListenerAccess(context: Context): Boolean {
+    return NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+}
+
+private fun hasPostNotificationsPermission(context: Context): Boolean {
+    val notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+    if (!notificationsEnabled) return false
+    return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+}
+
+private fun requestListenerRebindIfGranted(context: Context) {
+    if (!hasNotificationListenerAccess(context)) return
+    try {
+        NotificationListenerService.requestRebind(
+            ComponentName(context, TransactionNotificationListener::class.java)
+        )
+    } catch (_: Exception) {
+    }
+}
+
+private fun openAppNotificationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+    }
+    context.startActivity(intent)
 }

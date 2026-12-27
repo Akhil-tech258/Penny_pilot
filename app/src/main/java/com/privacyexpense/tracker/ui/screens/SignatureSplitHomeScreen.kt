@@ -68,8 +68,7 @@ fun SignatureSplitHomeScreen(
     onNavigateToTransactions: () -> Unit,
     onNavigateToRecurringBills: () -> Unit = {},
     onNavigateToBackup: () -> Unit,
-    onNavigateToSettings: () -> Unit,
-    onLogout: () -> Unit
+    onNavigateToSettings: () -> Unit
 ) {
     var isProfileMaximized by remember { mutableStateOf(false) }
     var activeDualSection by remember { mutableStateOf<String?>(null) }
@@ -276,8 +275,7 @@ fun SignatureSplitHomeScreen(
         ) {
             MaximizedProfileView(
                 userName = userName,
-                onClose = { isProfileMaximized = false },
-                onLogout = onLogout
+                onClose = { isProfileMaximized = false }
             )
         }
     }
@@ -321,8 +319,7 @@ private fun NavItem(
 @Composable
 private fun MaximizedProfileView(
     userName: String,
-    onClose: () -> Unit,
-    onLogout: () -> Unit
+    onClose: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -455,24 +452,6 @@ private fun MaximizedProfileView(
             }
 
             Spacer(modifier = Modifier.weight(1f))
-
-            // Log Out Button
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(TableBorderBlack)
-                    .clickable(onClick = onLogout),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Log Out",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
-            }
 
             Spacer(modifier = Modifier.height(16.dp))
         }

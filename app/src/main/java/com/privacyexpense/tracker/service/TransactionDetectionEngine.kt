@@ -50,7 +50,7 @@ object TransactionDetectionEngine {
     )
 
     private val UPI_REF_PATTERN = Pattern.compile(
-        """\b(?:upi\s*ref(?:erence)?(?:\s*(?:no|number|id))?|utr(?:\s*(?:no|number))?|rrn(?:\s*(?:no|number))?|transaction\s*ref(?:erence)?(?:\s*(?:no|number))?|ref(?:erence)?\s*(?:no|number|id)|txn\s*(?:id|ref(?:erence)?)|upi\s*id|ref)\s*[:\-/#]?\s*([A-Z0-9][A-Z0-9\s-]{8,20}[A-Z0-9])\b""",
+        """\b(?:upi\s*ref(?:erence)?(?:\s*(?:no|number|id))?|utr(?:\s*(?:no|number))?|rrn(?:\s*(?:no|number))?|transaction\s*ref(?:erence)?(?:\s*(?:no|number))?|ref(?:erence)?\s*(?:no|number|id)|txn\s*(?:id|ref(?:erence)?)|ref)\s*[:\-/#]?\s*([0-9]{4}\s+[0-9]{4}\s+[0-9]{4}|[A-Z0-9]{10,18})\b""",
         Pattern.CASE_INSENSITIVE
     )
 
@@ -64,13 +64,21 @@ object TransactionDetectionEngine {
     }
 
     private val NON_COMPLETED_REGEXES: List<Regex> = listOf(
-        Regex("""\b(?:failed|declined|unsuccessful|pending|scheduled)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:failed|declined|unsuccessful)\b""", RegexOption.IGNORE_CASE),
         Regex("""\bwill\s+be\s+(?:debited|deducted|charged)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:has\s+requested|requesting|requested\s+you|payment\s+request|collect\s+request)\b""", RegexOption.IGNORE_CASE),
-        Regex("""\b(?:autopay\s+mandate|upi\s+mandate|e-?mandate|mandate\s+(?:created|approved|registered|set\s*up|upcoming)|upcoming\s+autopay)\b""", RegexOption.IGNORE_CASE)
+        Regex("""\b(?:autopay\s+mandate|upi\s+mandate|e-?mandate|mandate\s+(?:created|approved|registered|set\s*up|upcoming)|upcoming\s+autopay)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:transaction|payment|transfer|order|txn|amount|request)\s+(?:is|are|was|remains?)\s*(?:pending|scheduled|in\s+progress|under\s+process)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\bstatus\s*[:\-]\s*(?:pending|failed|declined|unsuccessful)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\bscheduled\s+for\b""", RegexOption.IGNORE_CASE)
     )
 
     private fun isPromotional(lowerContent: String): Boolean {
+        // Always reject OTP / verification code alerts regardless of account/amount wording
+        if (Regex("""\b(?:otp|one[\s-]?time\s+password|verification\s+code)\b""").containsMatchIn(lowerContent)) {
+            return true
+        }
+
         val isCompletedRefundOrReversal = Regex("""\b(?:refund|reversal|reversed)\b""").containsMatchIn(lowerContent) &&
             Regex("""\b(?:credited|received|processed|completed)\b""").containsMatchIn(lowerContent) &&
             !Regex("""\b(?:failed|declined|unsuccessful)\b""").containsMatchIn(lowerContent)
@@ -81,9 +89,7 @@ object TransactionDetectionEngine {
             }
         }
 
-        val hasClearDebit = Regex("""\bdebited\b""").containsMatchIn(lowerContent) ||
-                Regex("""\ba/c\b""").containsMatchIn(lowerContent) ||
-                Regex("""\baccount\b""").containsMatchIn(lowerContent)
+        val hasClearDebit = Regex("""\b(?:debited|deducted|paid|spent|withdrawn|transferred)\b""").containsMatchIn(lowerContent)
 
         for (ignoreRegex in IGNORE_KEYWORD_REGEXES) {
             if (ignoreRegex.containsMatchIn(lowerContent) && !hasClearDebit) {
@@ -92,7 +98,7 @@ object TransactionDetectionEngine {
         }
         if (!hasClearDebit) {
             // Match standalone words to avoid substring collisions
-            if (Regex("""\b(?:otp|kyc|sip|gold)\b""").containsMatchIn(lowerContent)) {
+            if (Regex("""\b(?:kyc|sip|gold)\b""").containsMatchIn(lowerContent)) {
                 return true
             }
             if (Regex("""\b(?:mutual\s+)?funds?\b""").containsMatchIn(lowerContent)) {
@@ -269,9 +275,6 @@ object TransactionDetectionEngine {
         }
         if (hasCredited) {
             return ClassificationResult(TransactionType.CREDIT, isUncertain = false)
-        }
-        if (Regex("""\b(?:transfer|payment|transaction)\b""").containsMatchIn(text)) {
-            return ClassificationResult(TransactionType.DEBIT, isUncertain = true)
         }
 
         return ClassificationResult(null, isUncertain = false)

@@ -174,7 +174,7 @@ class DeduplicationAndNotificationTest {
         assertFalse(mixedCredit.transaction!!.classificationUncertain)
 
         val ambiguous = TransactionDetectionEngine.determineTransactionTypeWithConfidence(
-            "upi transaction of rs 250 completed"
+            "rs 250 debited and credited in upi"
         )
         assertNotNull(ambiguous.type)
         assertTrue(ambiguous.isUncertain)
