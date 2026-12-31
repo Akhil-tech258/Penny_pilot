@@ -76,6 +76,7 @@ import com.privacyexpense.tracker.ui.screens.BackupScreen
 import com.privacyexpense.tracker.ui.screens.CreateProfileScreen
 import com.privacyexpense.tracker.ui.screens.CustomTransactionsScreen
 import com.privacyexpense.tracker.ui.screens.LoginScreen
+import com.privacyexpense.tracker.ui.screens.NamePromptScreen
 import com.privacyexpense.tracker.ui.screens.OpeningSplashScreen
 import com.privacyexpense.tracker.ui.screens.SettingsScreen
 import com.privacyexpense.tracker.ui.screens.SignatureSplitHomeScreen
@@ -99,6 +100,7 @@ import java.util.Locale
 
 enum class AppNavState {
     SPLASH,
+    NAME_PROMPT,
     WELCOME,
     CREATE_PROFILE,
     LOGIN,
@@ -112,6 +114,7 @@ enum class AppNavState {
 
 fun AppNavState.navDepth(): Int = when (this) {
     AppNavState.SPLASH -> 0
+    AppNavState.NAME_PROMPT -> 1
     AppNavState.WELCOME -> 1
     AppNavState.CREATE_PROFILE -> 2
     AppNavState.LOGIN -> 2
@@ -309,7 +312,7 @@ fun ExpenseTrackerRootApp(
         if (currentScreen != AppNavState.SPLASH) return
         val profile = withContext(Dispatchers.IO) { dbHelper.getProfile() }
         currentProfile = profile
-        currentScreen = AppNavState.HOME
+        currentScreen = if (profile == null) AppNavState.NAME_PROMPT else AppNavState.HOME
     }
 
     var hasNotificationAccess by remember { mutableStateOf(hasNotificationListenerAccess(context)) }
@@ -418,6 +421,31 @@ fun ExpenseTrackerRootApp(
                     )
             }
 
+            AppNavState.NAME_PROMPT -> {
+                NamePromptScreen(
+                    onSaveName = { enteredName ->
+                        coroutineScope.launch {
+                            val savedProfile = withContext(Dispatchers.IO) {
+                                dbHelper.updateProfileName(enteredName)
+                                dbHelper.getProfile()
+                            }
+                            currentProfile = savedProfile
+                            currentScreen = AppNavState.HOME
+                        }
+                    },
+                    onSkip = {
+                        coroutineScope.launch {
+                            val savedProfile = withContext(Dispatchers.IO) {
+                                dbHelper.updateProfileName("there")
+                                dbHelper.getProfile()
+                            }
+                            currentProfile = savedProfile
+                            currentScreen = AppNavState.HOME
+                        }
+                    }
+                )
+            }
+
             AppNavState.WELCOME,
             AppNavState.CREATE_PROFILE,
             AppNavState.LOGIN,
@@ -430,7 +458,7 @@ fun ExpenseTrackerRootApp(
                     now = System.currentTimeMillis()
                 )
                 SignatureSplitHomeScreen(
-                    userName = currentProfile?.displayName ?: "Akhil",
+                    userName = currentProfile?.displayName ?: "there",
                     pendingCount = pendingList.size,
                     showBackupReminder = backupReminderDue,
                     isDarkTheme = isDarkTheme,
@@ -448,6 +476,16 @@ fun ExpenseTrackerRootApp(
                                 currentProfile = updated
                                 Toast.makeText(context, "Profile name updated", Toast.LENGTH_SHORT).show()
                             }
+                        }
+                    },
+                    onResetProfile = {
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) {
+                                dbHelper.clearProfile()
+                            }
+                            currentProfile = null
+                            refreshData()
+                            currentScreen = AppNavState.NAME_PROMPT
                         }
                     },
                     onNavigateToTransactions = {

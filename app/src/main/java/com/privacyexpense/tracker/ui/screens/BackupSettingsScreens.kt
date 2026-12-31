@@ -48,6 +48,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.privacyexpense.tracker.data.model.Category
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import com.privacyexpense.tracker.ui.theme.CategoryIconMapper
 import com.privacyexpense.tracker.ui.theme.PennyTheme
 import com.privacyexpense.tracker.ui.theme.ThemeMode
 
@@ -573,7 +576,12 @@ fun SettingsScreen(
                                     .background(colors.peach.copy(alpha = 0.55f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(text = cat.iconKey.take(2), fontSize = 14.sp)
+                                Icon(
+                                    painter = painterResource(id = CategoryIconMapper.iconResFor(cat.iconKey, cat.name)),
+                                    contentDescription = cat.name,
+                                    tint = colors.onPeach,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {

@@ -76,6 +76,9 @@ import com.privacyexpense.tracker.data.model.Transaction
 import com.privacyexpense.tracker.data.model.TransactionStatus
 import com.privacyexpense.tracker.data.model.TransactionType
 import com.privacyexpense.tracker.ui.theme.PennyTheme
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import com.privacyexpense.tracker.ui.theme.CategoryIconMapper
 import com.privacyexpense.tracker.ui.theme.CatClothes
 import com.privacyexpense.tracker.ui.theme.CatCollege
 import com.privacyexpense.tracker.ui.theme.CatFood
@@ -1413,6 +1416,7 @@ private fun TransactionDetailDialog(
                 ) {
                     categories.forEach { cat ->
                         val isSel = selectedCat?.id == cat.id
+                        val contentColor = if (isSel) (if (PennyTheme.colors.isDark) PennyTheme.colors.onGold else Color.White) else PennyTheme.colors.textPrimary
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -1421,12 +1425,21 @@ private fun TransactionDetailDialog(
                                 .clickable { selectedCat = cat }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Text(
-                                text = "${cat.iconKey} ${cat.name}",
-                                fontSize = 12.sp,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSel) (if (PennyTheme.colors.isDark) PennyTheme.colors.onGold else Color.White) else PennyTheme.colors.textPrimary
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    painter = painterResource(id = CategoryIconMapper.iconResFor(cat.iconKey, cat.name)),
+                                    contentDescription = cat.name,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = cat.name,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                    color = contentColor
+                                )
+                            }
                         }
                     }
                 }

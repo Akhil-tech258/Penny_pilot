@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -339,7 +341,7 @@ fun CreateProfileScreen(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("Name") },
-                placeholder = { Text("Enter your name (e.g. Akhil)") },
+                placeholder = { Text("Enter your name") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -630,5 +632,107 @@ fun LoginScreen(
                 TextButton(onClick = { showResetConfirmDialog = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+fun NamePromptScreen(
+    onSaveName: (String) -> Unit,
+    onSkip: () -> Unit
+) {
+    val colors = PennyTheme.colors
+    var name by remember { mutableStateOf("") }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(colors.peach)
+                    .border(2.dp, colors.gold, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = name.trim().take(1).uppercase().ifEmpty { "👋" },
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onPeach
+                )
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Text(
+                text = "What should we call you?",
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "Stored locally on this device only",
+                fontSize = 13.sp,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { input ->
+                    if (input.length <= 24) {
+                        name = input
+                    }
+                },
+                label = { Text("Your Name") },
+                placeholder = { Text("Enter your name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colors.gold,
+                    unfocusedBorderColor = colors.borderSubtle,
+                    focusedLabelColor = colors.gold
+                )
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Button(
+                onClick = { onSaveName(name.trim()) },
+                enabled = name.trim().isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.peach,
+                    contentColor = colors.onPeach
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Text(text = "Continue", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            TextButton(onClick = onSkip) {
+                Text(text = "Skip", color = colors.textSecondary, fontSize = 14.sp)
+            }
+        }
     }
 }

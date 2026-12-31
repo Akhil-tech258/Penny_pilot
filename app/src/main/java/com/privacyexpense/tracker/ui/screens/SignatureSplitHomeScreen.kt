@@ -65,12 +65,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 
 @Composable
 fun SignatureSplitHomeScreen(
-    userName: String = "Akhil",
+    userName: String = "there",
     pendingCount: Int = 1,
     showBackupReminder: Boolean = false,
     isDarkTheme: Boolean = false,
     onToggleTheme: (Offset) -> Unit = {},
     onUpdateProfileName: (String) -> Unit = {},
+    onResetProfile: () -> Unit = {},
     onNavigateToTransactions: () -> Unit,
     onNavigateToRecurringBills: () -> Unit = {},
     onNavigateToBackup: () -> Unit,
@@ -209,7 +210,7 @@ fun SignatureSplitHomeScreen(
                     .background(colors.border.copy(alpha = 0.85f))
             )
 
-            // RIGHT PANEL: Peach Avatar + "Hi Akhil" (Minimized Bar)
+            // RIGHT PANEL: Peach Avatar + "Hi there" (Minimized Bar)
             Column(
                 modifier = Modifier
                     .weight(0.48f)
@@ -242,7 +243,7 @@ fun SignatureSplitHomeScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // "Hi Akhil" in bold centered underneath
+                // "Hi there" in bold centered underneath
                 Text(
                     text = "Hi $userName",
                     fontSize = 18.sp,
@@ -292,6 +293,10 @@ fun SignatureSplitHomeScreen(
             MaximizedProfileView(
                 userName = userName,
                 onUpdateProfileName = onUpdateProfileName,
+                onResetProfile = {
+                    isProfileMaximized = false
+                    onResetProfile()
+                },
                 onClose = { isProfileMaximized = false }
             )
         }
@@ -338,10 +343,12 @@ private fun NavItem(
 private fun MaximizedProfileView(
     userName: String,
     onUpdateProfileName: (String) -> Unit,
+    onResetProfile: () -> Unit,
     onClose: () -> Unit
 ) {
     val colors = PennyTheme.colors
     var showEditNameDialog by remember { mutableStateOf(false) }
+    var showResetProfileDialog by remember { mutableStateOf(false) }
     var draftName by remember(userName) { mutableStateOf(userName) }
     var nameError by remember { mutableStateOf<String?>(null) }
     Box(
@@ -494,8 +501,50 @@ private fun MaximizedProfileView(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            Spacer(modifier = Modifier.height(16.dp))
+            TextButton(onClick = { showResetProfileDialog = true }) {
+                Text(
+                    text = "Reset / Clear Profile",
+                    fontSize = 13.sp,
+                    color = colors.debit
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+
+    if (showResetProfileDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetProfileDialog = false },
+            containerColor = colors.surface,
+            title = { Text("Reset Profile?", color = colors.textPrimary) },
+            text = {
+                Text(
+                    text = "This clears your local profile and data and returns to the setup screen.",
+                    fontSize = 13.sp,
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetProfileDialog = false
+                        onResetProfile()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.debit,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("Reset", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetProfileDialog = false }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            }
+        )
     }
 
     if (showEditNameDialog) {

@@ -6,6 +6,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import com.privacyexpense.tracker.MainActivity
 import com.privacyexpense.tracker.R
@@ -13,6 +15,7 @@ import com.privacyexpense.tracker.data.model.Category
 import com.privacyexpense.tracker.data.model.SourceChannel
 import com.privacyexpense.tracker.data.model.Transaction
 import com.privacyexpense.tracker.data.model.TransactionType
+import com.privacyexpense.tracker.ui.theme.CategoryIconMapper
 import java.util.Locale
 
 object NotificationContentFormatter {
@@ -122,7 +125,6 @@ object NotificationHelper {
             .setSmallIcon(android.R.drawable.ic_menu_agenda)
             .setContentTitle(typeTitle)
             .setContentText(typeSubtitle)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(expandedBody))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(contentPendingIntent)
             .setAutoCancel(true)
@@ -198,6 +200,7 @@ object NotificationHelper {
         } else null
 
         if (isPotentialDuplicate) {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(expandedBody))
             builder.addAction(0, "Duplicate", alreadyCategorizedPendingIntent)
             if (copyRefPendingIntent != null) {
                 builder.addAction(0, "Copy Ref ID", copyRefPendingIntent)
@@ -206,33 +209,93 @@ object NotificationHelper {
             }
             builder.addAction(0, "Not a payment", fakePendingIntent)
         } else {
-            val topCategory = categories.firstOrNull { it.isNotificationEnabled && it.isEnabled && it.name != "Others" }
-            if (topCategory != null) {
+            val selectedCategories = CategoryIconMapper.selectNotificationCategories(categories)
+            if (selectedCategories.isNotEmpty()) {
+                val expandedView = buildExpandedCategoryRemoteViews(
+                    context = context,
+                    notificationId = notificationId,
+                    transaction = transaction,
+                    expandedBody = expandedBody,
+                    categories = selectedCategories
+                )
+                builder
+                    .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                    .setCustomBigContentView(expandedView)
+            } else {
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(expandedBody))
+            }
+
+            builder.addAction(replyAction)
+            if (copyRefPendingIntent != null) {
+                builder.addAction(0, "Copy Ref ID", copyRefPendingIntent)
+            }
+            builder.addAction(0, "Not a payment", fakePendingIntent)
+        }
+
+        notificationManager.notify(notificationId, builder.build())
+    }
+
+    private fun buildExpandedCategoryRemoteViews(
+        context: Context,
+        notificationId: Int,
+        transaction: Transaction,
+        expandedBody: String,
+        categories: List<Category>
+    ): RemoteViews {
+        val rv = RemoteViews(context.packageName, R.layout.notification_transaction_expanded)
+        rv.setTextViewText(R.id.notif_expanded_body, expandedBody)
+
+        val slotIds = intArrayOf(
+            R.id.cat_slot_0,
+            R.id.cat_slot_1,
+            R.id.cat_slot_2,
+            R.id.cat_slot_3,
+            R.id.cat_slot_4
+        )
+        val iconIds = intArrayOf(
+            R.id.cat_icon_0,
+            R.id.cat_icon_1,
+            R.id.cat_icon_2,
+            R.id.cat_icon_3,
+            R.id.cat_icon_4
+        )
+        val labelIds = intArrayOf(
+            R.id.cat_label_0,
+            R.id.cat_label_1,
+            R.id.cat_label_2,
+            R.id.cat_label_3,
+            R.id.cat_label_4
+        )
+
+        for (i in slotIds.indices) {
+            if (i < categories.size) {
+                val cat = categories[i]
+                rv.setViewVisibility(slotIds[i], View.VISIBLE)
+                rv.setImageViewResource(iconIds[i], CategoryIconMapper.iconResFor(cat.iconKey, cat.name))
+                rv.setTextViewText(labelIds[i], cat.name)
+                rv.setContentDescription(slotIds[i], "Categorize as ${cat.name}")
+                rv.setContentDescription(iconIds[i], cat.name)
+
                 val actionIntent = Intent(context, NotificationActionReceiver::class.java).apply {
                     action = NotificationActionReceiver.ACTION_CATEGORIZE
                     putExtra(NotificationActionReceiver.EXTRA_TRANSACTION_ID, transaction.id)
-                    putExtra(NotificationActionReceiver.EXTRA_CATEGORY_ID, topCategory.id)
-                    putExtra(NotificationActionReceiver.EXTRA_CATEGORY_NAME, topCategory.name)
+                    putExtra(NotificationActionReceiver.EXTRA_CATEGORY_ID, cat.id)
+                    putExtra(NotificationActionReceiver.EXTRA_CATEGORY_NAME, cat.name)
                     putExtra(NotificationActionReceiver.EXTRA_AMOUNT, transaction.amount)
                     putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
                 }
                 val actionPendingIntent = PendingIntent.getBroadcast(
                     context,
-                    (notificationId * 10 + topCategory.id).toInt(),
+                    notificationId * 100 + i + 1,
                     actionIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
-                builder.addAction(0, topCategory.name, actionPendingIntent)
-            }
-            builder.addAction(replyAction)
-            if (copyRefPendingIntent != null) {
-                builder.addAction(0, "Copy Ref ID", copyRefPendingIntent)
+                rv.setOnClickPendingIntent(slotIds[i], actionPendingIntent)
             } else {
-                builder.addAction(0, "Not a payment", fakePendingIntent)
+                rv.setViewVisibility(slotIds[i], View.GONE)
             }
         }
-
-        notificationManager.notify(notificationId, builder.build())
+        return rv
     }
 
     fun showConfirmationNotification(

@@ -7,4 +7,9 @@
     <color name="text_primary">#000000</color>
     <color name="text_secondary">#6B7280</color>
     <color name="border_black">#000000</color>
+    <color name="notif_body_text">#1F2937</color>
+    <color name="notif_cat_circle_bg">#33F4D3A1</color>
+    <color name="notif_cat_circle_stroke">#66E5B869</color>
+    <color name="notif_cat_icon_tint">#1F1A16</color>
+    <color name="notif_cat_label">#374151</color>
 </resources>

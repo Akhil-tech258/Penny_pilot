@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp">
+
+    <TextView
+        android:id="@+id/notif_expanded_body"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="@color/notif_body_text"
+        android:textSize="13sp"
+        android:lineSpacingExtra="2dp" />
+
+    <LinearLayout
+        android:id="@+id/notif_category_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <LinearLayout
+            android:id="@+id/cat_slot_0"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:clickable="true"
+            android:focusable="true"
+            android:padding="4dp">
+
+            <ImageView
+                android:id="@+id/cat_icon_0"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/bg_notif_cat_circle"
+                android:padding="7dp"
+                android:tint="@color/notif_cat_icon_tint"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/cat_label_0"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:gravity="center"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textColor="@color/notif_cat_label"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cat_slot_1"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:clickable="true"
+            android:focusable="true"
+            android:padding="4dp">
+
+            <ImageView
+                android:id="@+id/cat_icon_1"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/bg_notif_cat_circle"
+                android:padding="7dp"
+                android:tint="@color/notif_cat_icon_tint"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/cat_label_1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:gravity="center"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textColor="@color/notif_cat_label"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cat_slot_2"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:clickable="true"
+            android:focusable="true"
+            android:padding="4dp">
+
+            <ImageView
+                android:id="@+id/cat_icon_2"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/bg_notif_cat_circle"
+                android:padding="7dp"
+                android:tint="@color/notif_cat_icon_tint"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/cat_label_2"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:gravity="center"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textColor="@color/notif_cat_label"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cat_slot_3"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:clickable="true"
+            android:focusable="true"
+            android:padding="4dp">
+
+            <ImageView
+                android:id="@+id/cat_icon_3"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/bg_notif_cat_circle"
+                android:padding="7dp"
+                android:tint="@color/notif_cat_icon_tint"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/cat_label_3"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:gravity="center"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textColor="@color/notif_cat_label"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cat_slot_4"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:clickable="true"
+            android:focusable="true"
+            android:padding="4dp">
+
+            <ImageView
+                android:id="@+id/cat_icon_4"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/bg_notif_cat_circle"
+                android:padding="7dp"
+                android:tint="@color/notif_cat_icon_tint"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/cat_label_4"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:gravity="center"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textColor="@color/notif_cat_label"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>
